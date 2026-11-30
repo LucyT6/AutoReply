@@ -122,6 +122,48 @@ describe("missed-DM sync", () => {
     expect((await db.history(env.DB, "777")).map((m) => m.text)).toEqual(["AI"]);
   });
 
+  it("a big inbox that's refused the full page steps down to a smaller one and stays there", async () => {
+    const env = await connected();
+    await syncRecent(env, T0); // watermark
+    const answerAll = globalThis.fetch;
+    const tooMuch = () => Response.json({ error: { message: "Please reduce the amount of data you're asking for, then retry your request", code: 1 } }, { status: 500 });
+    // Instagram takes at most 5 conversations of 10 messages for this account.
+    const sized = (url: string) => [Number(/[?&]limit=(\d+)/.exec(url)![1]), Number(/messages\.limit\((\d+)\)/.exec(decodeURIComponent(url))![1])];
+    vi.stubGlobal("fetch", async (url: string) => (url.includes("/me/conversations") && (sized(url)[0] > 5 || sized(url)[1] > 10) ? (calls.push(url), tooMuch()) : answerAll(url)));
+    threads = [{ updated: T0 + MIN, lead: LEAD, msgs: [{ id: "m1", at: T0 + MIN, from: LEAD, text: "hey" }] }];
+    calls.length = 0;
+    expect(await syncRecent(env, T0 + 2 * MIN)).toBe(1); // the same tick still brings the message in
+    expect(await db.getSetting(env.DB, "sync_step")).toBe("2");
+    expect(await thread(env)).toEqual([["lead", "hey"]]);
+    calls.length = 0;
+    await syncRecent(env, T0 + 3 * MIN);
+    expect(calls.filter((u) => u.includes("/me/conversations")).map(sized)).toEqual([[5, 10]]); // no refused call the next minute
+    calls.length = 0;
+    await syncRecent(env, T0 + 25 * 60 * MIN); // a day on it tries one step up, once
+    expect(calls.filter((u) => u.includes("/me/conversations")).map(sized)).toEqual([
+      [10, 20],
+      [5, 10],
+    ]);
+    expect(await db.getSetting(env.DB, "sync_step")).toBe("2");
+    vi.stubGlobal("fetch", answerAll); // Instagram takes the bigger page again
+    await syncRecent(env, T0 + 50 * 60 * MIN);
+    expect(await db.getSetting(env.DB, "sync_step")).toBe("1");
+  });
+
+  it("at the smallest page, or on any other code 1, the error is the caller's", async () => {
+    const env = await connected();
+    await db.setSetting(env.DB, "sync_step", "9"); // out of range reads as the smallest
+    await db.setSetting(env.DB, "sync_step_at", String(T0));
+    const answerAll = globalThis.fetch;
+    let said = "Please reduce the amount of data you're asking for, then retry your request";
+    vi.stubGlobal("fetch", async (url: string) => (url.includes("/me/conversations") ? Response.json({ error: { message: said, code: 1 } }, { status: 500 }) : answerAll(url)));
+    await expect(syncRecent(env, T0)).rejects.toThrow(/reduce the amount of data/);
+    await db.setSetting(env.DB, "sync_step", "0");
+    said = "An unknown error has occurred.";
+    await expect(syncRecent(env, T0)).rejects.toThrow(/unknown error/);
+    expect(await db.getSetting(env.DB, "sync_step")).toBe("0");
+  });
+
   it("caches the account id from /me and stops at threads older than the last sync", async () => {
     const env = await connected();
     await syncRecent(env, T0); // first run just sets the watermark

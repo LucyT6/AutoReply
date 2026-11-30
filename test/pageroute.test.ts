@@ -103,6 +103,13 @@ describe("Unified login with the Page known", () => {
     expect(calls.map((c) => [c.url, c.auth])).toEqual([[`https://graph.facebook.com/v26.0/${encodeURIComponent(PAGED)}?fields=${encodeURIComponent("id,from")}`, "Bearer EAApage"]]);
   });
 
+  it("a Facebook token that starts EAG is Unified login too", async () => {
+    usePage(null);
+    await graph("/me/media?fields=id", { headers: { Authorization: "Bearer EAGsys" } });
+    await graph("/me/media?fields=id", { headers: { Authorization: "Bearer IGAAtok" } });
+    expect(calls.map((c) => c.url)).toEqual([`https://graph.facebook.com/v26.0/${ACCT}/media?fields=id`, "https://graph.instagram.com/v26.0/me/media?fields=id"]);
+  });
+
   it("without a Page, or on Instagram Login, everything goes as before", async () => {
     await sendText("IGAAtok", LEAD, "hi"); // an Instagram Login token never takes the Page route
     usePage(null);

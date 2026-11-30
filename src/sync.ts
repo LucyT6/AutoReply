@@ -16,7 +16,19 @@ import type { Env } from "./setter";
 // app-scoped id. Looked up once from /me and cached.
 const ME_KEY = "ig_account_id";
 const OVERLAP_MS = 2 * 60 * 1000; // re-check a little behind the watermark: updated_time and our clock can disagree
-const MAX_PAGES = 4; // 100 threads a tick is plenty; a longer outage is what scripts/backfill.mjs is for
+const MAX_THREADS = 100; // a tick is plenty; a longer outage is what scripts/backfill.mjs is for
+const MAX_PAGES = 8; // ... and so is this many calls, however small the pages
+// [conversations a page, messages a conversation]. A big inbox is refused the full page ("code 1: Please reduce the
+// amount of data you're asking for"): each refusal moves one step down (settings `sync_step`, `sync_step_at`), and
+// once a day it tries one step back up, so a passing refusal doesn't shrink the sync for good.
+const STEP_UP_MS = 24 * 3600_000;
+export const SYNC_STEPS = [
+  [25, 20],
+  [10, 20],
+  [5, 10],
+  [2, 5],
+] as const;
+const TOO_MUCH = /code 1\b.*reduce the amount of data/i;
 
 interface ApiMessage extends Omit<ApiMessageDetail, "attachments"> {
   id: string;
@@ -57,6 +69,11 @@ export const syncText = (m: ApiMessage) => {
 // Rich fields so missed messages get their structure too; if Instagram rejects them (code 100), the old set.
 let richFields = true;
 
+async function saveStep(env: Env, step: number, now: number): Promise<void> {
+  await db.setSetting(env.DB, "sync_step", String(step));
+  await db.setSetting(env.DB, "sync_step_at", String(now));
+}
+
 export async function syncRecent(env: Env, now: number): Promise<number> {
   const token = await db.getSetting(env.DB, "ig_token");
   if (!token) return 0;
@@ -69,15 +86,24 @@ export async function syncRecent(env: Env, now: number): Promise<number> {
   // Unified login refuses the rich fields here every time, and a refused request comes out of the app's own small
   // budget (RATE_LIMITED in src/meta.ts): it starts on the plain ones.
   const rich = richFields && !unifiedToken(token);
-  const fields = `id,participants,updated_time,messages.limit(20){created_time,from,message,${rich ? MSG_FIELDS : "id,attachments{mime_type}"}}`;
-  let next: string | undefined = `/me/conversations?platform=instagram&limit=25&fields=${encodeURIComponent(fields)}`;
+  const saved = Math.min(Math.max(Math.trunc(Number(await db.getSetting(env.DB, "sync_step"))) || 0, 0), SYNC_STEPS.length - 1);
+  const step = saved && now - (Number(await db.getSetting(env.DB, "sync_step_at")) || 0) > STEP_UP_MS ? saved - 1 : saved;
+  if (step !== saved) await saveStep(env, step, now);
+  const [perPage, perThread] = SYNC_STEPS[step];
+  const fields = `id,participants,updated_time,messages.limit(${perThread}){created_time,from,message,${rich ? MSG_FIELDS : "id,attachments{mime_type}"}}`;
+  let next: string | undefined = `/me/conversations?platform=instagram&limit=${perPage}&fields=${encodeURIComponent(fields)}`;
   let newest = watermark;
   let added = 0;
-  for (let pageNo = 0; next && pageNo < MAX_PAGES; pageNo++) {
+  for (let pageNo = 0; next && pageNo < Math.min(MAX_PAGES, Math.ceil(MAX_THREADS / perPage)); pageNo++) {
     let page: { data: ApiConversation[]; paging?: { next?: string } };
     try {
       page = await graph(next.replace("https://graph.instagram.com/v26.0", ""), { headers: { Authorization: `Bearer ${token}` } });
     } catch (e) {
+      if (TOO_MUCH.test(String(e)) && step < SYNC_STEPS.length - 1) {
+        await saveStep(env, step + 1, now);
+        console.error(`sync: asked for too much, now ${SYNC_STEPS[step + 1].join(" conversations x ")} messages:`, e);
+        return syncRecent(env, now);
+      }
       if (!rich || pageNo || !/code 100\b/.test(String(e))) throw e;
       richFields = false;
       console.error("sync: rich message fields rejected, using the plain ones:", e);

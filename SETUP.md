@@ -68,12 +68,13 @@ The steps (Unified login), so you can answer questions (in every address, `<url>
 
 1. developers.facebook.com/apps, logged in with the Facebook account that manages the Instagram account. Register as a developer if asked.
 2. **Create app** → any name → use case **Content management → Manage messaging & content on Instagram** → their business portfolio (or a new one) → **Create app**.
-3. The Instagram account must be in that business portfolio (business.facebook.com/settings → Accounts → Instagram accounts). That's how it's picked at login: no Instagram password, no tester role.
+3. The Instagram account must be in that business portfolio (business.facebook.com/settings → Accounts → Instagram accounts). That's how it's picked at login: no Instagram password.
 4. Dashboard → **Customize the Manage messaging & content on Instagram use case** → **API setup with Unified login** ("API setup with Instagram login is not available for newer apps" is expected) → **Create new configuration** → **Create from template**. Note the **Configuration ID** (its token never expires).
 5. **Register a new redirect URL** on the same page: `<url>/auth/callback`, Save.
 6. **Use cases → Customize → Permissions and features**: **Add** `business_management` and `pages_show_list`. The configuration only offers permissions the use case has.
 7. **Facebook Login for Business → Configurations → Edit**: assets **Pages** on, **Ad accounts** off; permissions `business_management`, `pages_show_list`, `instagram_basic`, `instagram_manage_messages`, `instagram_manage_comments` (ads and content_publish off). Save.
-8. **App settings → Basic**: app domain (the address without `https://`), privacy `<url>/privacy`, terms `<url>/terms`, data deletion `<url>/data-deletion`, a category; note the **App ID** and **App secret**. Then **Publish** in the left menu → **Publish**. No icon, App Review or tester role needed. (These settings can't be set through the API unless the app owner turns that on under App settings → Advanced, so they stay a click step.)
+8. **App settings → Basic**: app domain (the address without `https://`), privacy `<url>/privacy`, terms `<url>/terms`, data deletion `<url>/data-deletion`, a category; note the **App ID** and **App secret**. Then **Publish** in the left menu → **Publish**. No icon or App Review needed. (These settings can't be set through the API unless the app owner turns that on under App settings → Advanced, so they stay a click step.)
+9. **App roles → Roles**: add their Instagram account as an **Instagram tester**, then accept it in Instagram: Settings → Website permissions → Apps and websites → Tester invites. Not every account needs it, but where it's needed nothing says so: the login works, then conversations come back empty and no DM ever arrives by webhook until the invite is accepted. So always do it.
 
 The webhook isn't a step: setup sets it (`connectWebhook` in `scripts/setup.mjs`, `POST /<app id>/subscriptions` with the app's own token), and `npm run check` confirms it points at their address. If Meta refuses, setup prints the manual way (API setup with Unified login → 3. Configure webhooks).
 
@@ -110,7 +111,7 @@ Tell the user to, on a computer (the button isn't shown on phones):
 1. Open `<url>/login` and click **Log in with Instagram**.
 2. Log in as the account they gave in step 1 and approve. On a Unified login app, Meta asks which assets to share: their business portfolio, the Facebook Page the Instagram account is linked to, and that Instagram account only. The first sign-in connects the account; any other Instagram account is turned away.
 
-If Meta shows an error instead, it names the cause (the redirect URL from step 5, or on an older Instagram-login app the tester invite). FewChat's own errors say what to fix ("Meta didn't share an Instagram account" = `business_management` is missing from the configuration). They can always get in with the password from `MY-SETUP.md` on the same page, then click **Connect Instagram** at the top left.
+If Meta shows an error instead, it names the cause (the redirect URL from step 5, or the tester invite: step 9, older apps step 8). FewChat's own errors say what to fix ("Meta didn't share an Instagram account" = `business_management` is missing from the configuration). They can always get in with the password from `MY-SETUP.md` on the same page, then click **Connect Instagram** at the top left.
 
 Then run:
 
@@ -124,7 +125,7 @@ Every line should have a ✓ except "Nothing has ever arrived from Instagram", w
 
 From a **second** Instagram account (a friend's or a spare; a message to yourself doesn't count):
 
-1. **A DM.** Send the account a DM. It should be in the console's Inbox within seconds, and `npm run check` now shows Instagram's last delivery. Nothing arriving means the app isn't published (step 8; older apps 9) or the webhook isn't set (`npm run check` says; `npm run setup` sets it again) in almost every case. Arriving only after a minute or so (the sync, not the webhook) on a Unified login app means the linked Facebook Page wasn't shared at login: log in again at `<url>/auth/start` and pick it.
+1. **A DM.** Send the account a DM. It should be in the console's Inbox within seconds, and `npm run check` now shows Instagram's last delivery. Nothing arriving means the app isn't published (step 8; older apps 9) or the webhook isn't set (`npm run check` says; `npm run setup` sets it again) in almost every case; on a Unified login app, also that the Instagram tester invite wasn't accepted (step 9). Arriving only after a minute or so (the sync, not the webhook) on a Unified login app means the linked Facebook Page wasn't shared at login: log in again at `<url>/auth/start` and pick it.
 2. **A comment automation.** In the console: Automation → New Automation → the template **Comment keyword → DM link** → pick a post, a test keyword and their link → **Publish**. Comment the keyword from the second account: the DM arrives within seconds.
 
 Done = both worked. Show them where things are: the console address, `MY-SETUP.md`, `npm run check`, `npm run update`.

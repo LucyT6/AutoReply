@@ -506,7 +506,8 @@ const WEBHOOK_FIELDS = ["messages", "messaging_postbacks", "messaging_seen", "me
 const UNIFIED_FIELDS = [...WEBHOOK_FIELDS, "standby"];
 // Where MY-SETUP.md covers publishing the app, and what to do about a webhook that isn't set: the two usual causes.
 const notLive = (c) => (c.login === "unified" ? "step 8" : "step 9");
-const noHook = (c) => (c.login === "unified" ? "its webhook isn't set (`npm run setup` sets it again)" : "its webhook wasn't saved (step 5)");
+const noHook = (c) =>
+  c.login === "unified" ? "its webhook isn't set (`npm run setup` sets it again), or your Instagram account hasn't accepted the Instagram tester invite (step 9)" : "its webhook wasn't saved (step 5)";
 function metaSteps(c) {
   const host = c.url.replace(/^https:\/\//, "");
   const webhook = `   - Callback URL: \`${c.url}/meta\`\n   - Verify token: \`${readEnv().META_VERIFY_TOKEN ?? "(in .env: META_VERIFY_TOKEN)"}\`\n   - Fields: ${WEBHOOK_FIELDS.map((f) => `\`${f}\``).join(", ")}`;
@@ -523,6 +524,7 @@ function metaSteps(c) {
       `6. In the left menu open **Use cases**, then **Customize**, then **Permissions and features**. Find \`business_management\` and click **Add** (without it the login works but FewChat can't see your account), then do the same for \`pages_show_list\`.`,
       `7. In the left menu open **Facebook Login for Business → Configurations**, click **Edit** on the configuration, and click **Next** to the end:\n   - Assets: tick **Pages** and untick **Ad accounts**. (When you log in, you'll share the Facebook Page your Instagram is linked to: without it Instagram sends FewChat your comments but **not your DMs**. No linked Page? Just leave the Page empty then.)\n   - Permissions: tick \`business_management\` and \`pages_show_list\`; keep \`instagram_basic\`, \`instagram_manage_messages\` and \`instagram_manage_comments\`; untick the ads ones and \`instagram_content_publish\`. **Save**.`,
       `8. In the left menu open **App settings → Basic** and fill in, then **Save changes**:\n${basic}\n   At the top of that page are the **App ID** and the **App secret** (click Show). Setup asks for both at the end. Then click **Publish** in the left menu and **Publish** again. (No App Review: your own account is enough.)\n\n   The webhook (where Instagram sends your DMs and comments) isn't a step: setup sets it on your app by itself once it has the App ID and secret.`,
+      `9. ${tester} (Some accounts work without this, but where it's needed Meta shows no error: your Inbox just stays empty. So do it either way.)`,
     ];
   }
   return [
@@ -692,7 +694,7 @@ async function connectInstagram(c) {
     openInBrowser(`${c.url}/login`);
     await enter("When Instagram is connected, come back here.");
     s = settings(c);
-    if (!s?.ig_token) throw waitFor(["Instagram isn't connected yet.", `Open ${c.url}/login, click Log in with Instagram, then run \`npm run check\`. If Instagram shows an error there, ${c.login === "unified" ? "step 5 or 7" : "step 6 or 8"} in MY-SETUP.md is the usual cause.`]);
+    if (!s?.ig_token) throw waitFor(["Instagram isn't connected yet.", `Open ${c.url}/login, click Log in with Instagram, then run \`npm run check\`. If Instagram shows an error there, ${c.login === "unified" ? "step 5, 7 or 9" : "step 6 or 8"} in MY-SETUP.md is the usual cause.`]);
   }
   const me = await instagram(c, s, "/me?fields=username");
   ok(`Instagram is connected${me?.username ? ` as @${me.username}` : ""}`);
