@@ -6,7 +6,7 @@
 // Nothing is copied: once Instagram drops the media, the thread shows the placeholder text.
 
 import * as db from "./db";
-import { graph, midKey } from "./meta";
+import { fetchMessage, graph, midKey } from "./meta";
 
 export type PartType =
   | "image"
@@ -281,7 +281,7 @@ async function store(d1: D1Database, mid: string, r: Resolved, now: number): Pro
 const transient = (e: unknown) => /code (4|17|32|613|2)\b|instagram 5\d\d/.test(String(e)); // rate limits, outages: don't cache
 
 async function fetchDetail(token: string, mid: string): Promise<ApiMessageDetail> {
-  const get = (fields: string) => graph<ApiMessageDetail>(`/${encodeURIComponent(mid)}?fields=${encodeURIComponent(fields)}`, { headers: { Authorization: `Bearer ${token}` } });
+  const get = (fields: string) => fetchMessage<ApiMessageDetail>(token, mid, fields);
   try {
     return await get(MSG_FIELDS);
   } catch (e) {

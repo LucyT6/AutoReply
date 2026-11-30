@@ -8,7 +8,7 @@
 
 import { MSG_FIELDS, partsFromApi, saveParts, type ApiMessageDetail, type Part } from "./attachments";
 import * as db from "./db";
-import { fetchProfile, graph, midKey } from "./meta";
+import { fetchProfile, graph, midKey, unifiedToken } from "./meta";
 import { saveProfile } from "./profiles";
 import type { Env } from "./setter";
 
@@ -66,7 +66,10 @@ export async function syncRecent(env: Env, now: number): Promise<number> {
     await db.setSetting(env.DB, ME_KEY, me);
   }
   const watermark = Number((await db.getSetting(env.DB, "sync_at")) ?? 0);
-  const fields = `id,participants,updated_time,messages.limit(20){created_time,from,message,${richFields ? MSG_FIELDS : "id,attachments{mime_type}"}}`;
+  // Unified login refuses the rich fields here every time, and a refused request comes out of the app's own small
+  // budget (RATE_LIMITED in src/meta.ts): it starts on the plain ones.
+  const rich = richFields && !unifiedToken(token);
+  const fields = `id,participants,updated_time,messages.limit(20){created_time,from,message,${rich ? MSG_FIELDS : "id,attachments{mime_type}"}}`;
   let next: string | undefined = `/me/conversations?platform=instagram&limit=25&fields=${encodeURIComponent(fields)}`;
   let newest = watermark;
   let added = 0;
@@ -75,7 +78,7 @@ export async function syncRecent(env: Env, now: number): Promise<number> {
     try {
       page = await graph(next.replace("https://graph.instagram.com/v26.0", ""), { headers: { Authorization: `Bearer ${token}` } });
     } catch (e) {
-      if (!richFields || pageNo || !/code 100\b/.test(String(e))) throw e;
+      if (!rich || pageNo || !/code 100\b/.test(String(e))) throw e;
       richFields = false;
       console.error("sync: rich message fields rejected, using the plain ones:", e);
       return syncRecent(env, now);

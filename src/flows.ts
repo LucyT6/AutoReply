@@ -305,7 +305,7 @@ async function lastLeadText(d: D1Database, lead: string): Promise<string> {
 // Needs the lead's consent (they've messaged or tapped), which every DM-started flow has. Anything else = no.
 async function follows(token: string, lead: string): Promise<boolean> {
   try {
-    const p = await graph<{ is_user_follow_business?: boolean }>(`/${lead}?fields=is_user_follow_business`, { headers: { Authorization: `Bearer ${token}` } });
+    const p = await graph<{ is_user_follow_business?: boolean }>(`/${lead}?fields=is_user_follow_business`, { headers: { Authorization: `Bearer ${token}` } }, "lookup");
     return p.is_user_follow_business === true;
   } catch (e) {
     if (RATE_LIMITED.test(String(e))) throw e; // not a "no": the walk waits at this condition (walkAt)

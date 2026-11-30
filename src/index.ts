@@ -13,7 +13,7 @@ import { fillMessageKeys, getLead, getSetting, recordInbound, setSetting } from 
 import { flowClick, flowSignals, handlePostback, handleRead, inboundFlow, parsePostbacks, parseReads, pendingFlow, resumeInbound, runDueFlows } from "./flows";
 import { handleClick } from "./links";
 import { getSubscriber, parseInbound } from "./manychat";
-import { authorizeUrl, exchangeCode, exchangeUnified, graph, graphUnheld, fetchProfile, parseComments, parseMessageUpdates, parseParts, parseReplies, parseSignedRequest, parseWebhook, pageShared, subscribe, subscribeTaps, unifiedToken, metaBusy, metaHeld, useAccount, useMetaState, useOtherToken, verifySignature } from "./meta";
+import { authorizeUrl, exchangeCode, exchangeUnified, graph, graphUnheld, fetchProfile, parseComments, parseMessageUpdates, parseParts, parseReplies, parseSignedRequest, parseWebhook, linkedPage, pageShared, subscribe, subscribeTaps, unifiedToken, metaBusy, metaHeld, useAccount, useMetaState, useOtherToken, usePage, verifySignature } from "./meta";
 import { applyUpdate, mediaRoute, saveParts, saveReplyTo } from "./attachments";
 import { legalPage } from "./pages";
 import { saveProfile } from "./profiles";
@@ -91,12 +91,45 @@ async function handleMeta(req: Request, env: Env, ctx: ExecutionContext): Promis
 // An install that never uses Unified login reads nothing for it.
 // Also Meta's rate-limit hold and the last busy reading (src/meta.ts), the same one query.
 async function login(env: Env): Promise<void> {
-  const { results } = await env.DB.prepare(`SELECT key, value FROM settings WHERE key IN ('ig_token', 'ig_account_id', 'ig_token_previous', 'meta_hold', 'meta_usage')`).all<{ key: string; value: string }>();
+  const { results } = await env.DB.prepare(
+    `SELECT key, value FROM settings WHERE key IN ('ig_token', 'ig_account_id', 'ig_token_previous', 'meta_hold', 'meta_usage', 'page_id', 'page_token', 'page_route')`,
+  ).all<{ key: string; value: string }>();
   const s = new Map(results.map((r) => [r.key, r.value]));
   const unified = Boolean(env.META_LOGIN_CONFIG_ID);
   useAccount(unified ? (s.get("ig_account_id") ?? null) : null);
+  // Messages go out through the account's Facebook Page once it's known (`page` in src/meta.ts); setting page_route = off sends them on the account again.
+  const [pageId, pageToken] = [s.get("page_id"), s.get("page_token")];
+  usePage(unified && pageId && pageToken && s.get("page_route") !== "off" ? { id: pageId, token: pageToken } : null);
   useOtherToken(unified ? (s.get("ig_token_previous") ?? null) : null); // sends in threads the other login's app still owns
   useMetaState(env.DB, s.get("meta_hold"), s.get("meta_usage"), s.get("ig_token")); // which login's hold applies
+}
+
+// Unified login: the Facebook Page the account is linked to and that Page's own token, which messages go out on.
+// Saved at every login. An install that connected before this existed, or whose Page token stopped working, gets it
+// from the cron instead (ensurePage), asking Meta at most every 10 minutes. A login that didn't share the Page drops
+// the one saved before (messages go on the account again); when Meta couldn't be asked, what's saved stays. Never
+// throws: a sign-in doesn't fail over it.
+async function savePage(env: Env, token: string, accountId: string): Promise<void> {
+  try {
+    await setSetting(env.DB, "page_checked_at", String(Date.now()));
+    const p = await linkedPage(token, accountId);
+    if (!p) {
+      await env.DB.prepare(`DELETE FROM settings WHERE key IN ('page_id', 'page_token')`).run();
+      return;
+    }
+    await setSetting(env.DB, "page_id", p.id);
+    await setSetting(env.DB, "page_token", p.token);
+  } catch (e) {
+    console.error("the Page wasn't saved (the cron asks again):", e);
+  }
+}
+async function ensurePage(env: Env, now: number): Promise<void> {
+  if (!env.META_LOGIN_CONFIG_ID) return;
+  const { results } = await env.DB.prepare(`SELECT key, value FROM settings WHERE key IN ('ig_token', 'ig_account_id', 'page_token', 'page_checked_at')`).all<{ key: string; value: string }>();
+  const s = new Map(results.map((r) => [r.key, r.value]));
+  const [token, account] = [s.get("ig_token"), s.get("ig_account_id")];
+  if (!token || !unifiedToken(token) || !account || s.get("page_token") || now - Number(s.get("page_checked_at") ?? 0) < 10 * 60_000) return;
+  await savePage(env, token, account);
 }
 
 // The Unified login app. A fresh install has one app (META_IG_APP_ID / META_APP_SECRET); an install moving over from
@@ -185,6 +218,7 @@ async function handleAuth(req: Request, env: Env, pathname: string): Promise<Res
         if (unified) useAccount(who); // again: another request in this isolate may have reset it before this one claimed
         await subscribe(token);
       }
+      if (unified) await savePage(env, token, who);
       const ok = new Response(null, { status: 303, headers: { Location: `${url.origin}/admin/dashboard`, "Set-Cookie": await sessionCookie(env, Date.now()) } });
       return withCleared(ok);
     }
@@ -212,6 +246,7 @@ async function handleAuth(req: Request, env: Env, pathname: string): Promise<Res
     await setSetting(env.DB, "ig_token_at", String(Date.now()));
     await setSetting(env.DB, "ig_user_id", userId);
     if (unified) await setSetting(env.DB, "ig_account_id", userId); // every later request addresses the account by it
+    if (unified) await savePage(env, token, userId);
     if (moving) {
       await setSetting(env.DB, "ig_token_previous", previous!); // what to go back to, with /auth/start
       useOtherToken(previous!);
@@ -233,7 +268,7 @@ async function handleRevoke(req: Request, env: Env, pathname: string): Promise<R
   // The other app (the login an install moved off): only its old token goes, never the one in use.
   const other = !live && env.META_UNIFIED_APP_SECRET ? await parseSignedRequest(unifiedToken(token) ? env.META_APP_SECRET : env.META_UNIFIED_APP_SECRET, sr) : null;
   if (!live && !other) return new Response("bad signed_request", { status: 400 });
-  if (live) await env.DB.prepare(`DELETE FROM settings WHERE key IN ('ig_token', 'ig_token_at', 'ig_user_id')`).run();
+  if (live) await env.DB.prepare(`DELETE FROM settings WHERE key IN ('ig_token', 'ig_token_at', 'ig_user_id', 'page_id', 'page_token', 'page_checked_at')`).run();
   else await env.DB.prepare(`DELETE FROM settings WHERE key = 'ig_token_previous'`).run();
   if (pathname === "/deauthorize") return new Response("ok");
   const code = crypto.randomUUID();
@@ -358,9 +393,10 @@ export default {
           cronStep(e, "funnel moves", Date.now(), () => refreshMoves(e, Date.now())), // the funnel's furthest move per lead
           // Held, a retry would only use up one of the comment's tries.
           cronStep(e, "comment queue", Date.now(), async () => metaHeld() || drainComments(e.DB, await getSetting(e.DB, "ig_token"), e.SKOOL_LINK, Date.now())),
-          cronStep(e, "comment backfill", Date.now(), async () => metaBusy() || syncComments(e, Date.now())), // comments the webhook missed
-          cronStep(e, "backlog replies", Date.now(), async () => metaBusy() || tellBacklog(e, await getSetting(e.DB, "ig_token"), Date.now())), // refused comments from before the DM-keyword reply, one a minute
-          cronStep(e, "next post", Date.now(), async () => metaHeld() || lockNextPost(e.DB, await getSetting(e.DB, "ig_token"), Date.now())), // a Next Post or Reel trigger finds its post
+          cronStep(e, "comment backfill", Date.now(), async () => metaBusy(Date.now(), "read") || syncComments(e, Date.now())), // comments the webhook missed
+          cronStep(e, "backlog replies", Date.now(), async () => metaBusy(Date.now(), "read") || tellBacklog(e, await getSetting(e.DB, "ig_token"), Date.now())), // refused comments from before the DM-keyword reply, one a minute
+          cronStep(e, "next post", Date.now(), async () => metaHeld(Date.now(), "read") || lockNextPost(e.DB, await getSetting(e.DB, "ig_token"), Date.now())), // a Next Post or Reel trigger finds its post
+          cronStep(e, "page", Date.now(), () => ensurePage(e, Date.now())), // Unified login: the Page that messages go out through
           cronStep(e, "message keys", Date.now(), () => fillMessageKeys(e.DB)), // messages.mkey: finds a message by either login's id
           cronStep(e, "health", Date.now(), () => checkHealth(e, Date.now())),
         ]),

@@ -2,7 +2,7 @@
 // stored as images) and looked up again every few days, newest threads first, a batch per cron tick.
 
 import * as db from "./db";
-import { fetchProfile, unifiedToken } from "./meta";
+import { fetchProfile, metaBusy, unifiedToken } from "./meta";
 import type { Env } from "./setter";
 
 const STALE_MS = 3 * 24 * 60 * 60 * 1000;
@@ -29,5 +29,8 @@ export async function refreshProfiles(env: Env, now: number): Promise<void> {
   )
     .bind(now - STALE_MS, unifiedToken(token) ? PER_TICK_UNIFIED : PER_TICK)
     .all<{ subscriber_id: string }>();
-  for (const { subscriber_id } of results) await saveProfile(env.DB, subscriber_id, await fetchProfile(token, subscriber_id), now);
+  for (const { subscriber_id } of results) {
+    if (metaBusy(Date.now(), "lookup")) break; // what's left of that budget is for people writing in right now
+    await saveProfile(env.DB, subscriber_id, await fetchProfile(token, subscriber_id), now);
+  }
 }

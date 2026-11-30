@@ -304,12 +304,11 @@ async function keepTokenFresh(env: Env, now: number): Promise<void> {
 
 export async function tick(env: Env, now: number): Promise<void> {
   // What can wait does while Meta's rate limit holds or the budget is nearly used (RATE_LIMITED in src/meta.ts).
-  if (env.TRANSPORT === "meta" && !metaHeld(now)) {
-    await keepTokenFresh(env, now).catch((e) => logError(env.DB, "token refresh", null, e, now));
-    if (!metaBusy(now)) {
-      await refreshProfiles(env, now).catch((e) => logError(env.DB, "profiles", null, e, now));
-      await syncRecent(env, now).catch((e) => logError(env.DB, "DM sync", null, e, now)); // DMs the webhook dropped
-    }
+  // Each on its own budget (Lane in src/meta.ts; Instagram Login has one for everything).
+  if (env.TRANSPORT === "meta") {
+    if (!metaHeld(now)) await keepTokenFresh(env, now).catch((e) => logError(env.DB, "token refresh", null, e, now));
+    if (!metaBusy(now, "lookup")) await refreshProfiles(env, now).catch((e) => logError(env.DB, "profiles", null, e, now));
+    if (!metaBusy(now, "read")) await syncRecent(env, now).catch((e) => logError(env.DB, "DM sync", null, e, now)); // DMs the webhook dropped
   }
 
   // 1. Expire drafts whose 24h window has closed.

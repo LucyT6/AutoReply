@@ -32,28 +32,70 @@ export function useOtherToken(token: string | null): void {
 }
 const NOT_OWNER = /not the thread owner/i;
 
+// Unified login: the Facebook Page the account is linked to, and the Page's own token (settings page_id / page_token,
+// set at login; src/index.ts). A message sent on the account with the system-user token ("/<account>/messages") comes
+// out of the Meta app's own hourly budget, which for an app with one user is about 200 calls: 176 "seen" signals in
+// 143 s used it up and it stayed refused (code 4) for the rest of the hour. The same message sent through the Page
+// ("/<page>/messages" with the Page's token) is counted per Page instead (Meta's "messenger" budget) and went through
+// while the app was refused (seen 2026-11-29 on a one-user app). So with a Page known, everything on /me/messages
+// goes that way, and so do message lookups (fetchMessage). The Page names a message by Instagram Login's id
+// ("ig_dm_item:..."), not the "new_ig_dm_item:..." one Unified login's webhooks carry: ids are swapped on the way out
+// and back (pageMid / hookMid), so the rest of the code only ever sees the webhooks' ids.
+let page: { id: string; token: string } | null = null;
+export function usePage(p: { id: string; token: string } | null): void {
+  page = p;
+}
+
+// Meta's ids are base64 with every "Z" written "ZA" and every "=" written "ZD".
+const idText = (id: string): string | null => {
+  try {
+    return atob(id.replace(/Z([AD])/g, (_, c: string) => (c === "A" ? "Z" : "=")).replace(/-/g, "+").replace(/_/g, "/"));
+  } catch {
+    return null;
+  }
+};
+const idOf = (text: string) => btoa(text).replace(/Z/g, "ZA").replace(/=/g, "ZD");
+const HOOK_MID = "new_ig_dm_item:";
+const PAGE_MID = "ig_dm_item:";
+const swapMid = (mid: string, from: string, to: string) => {
+  const t = idText(mid);
+  return t?.startsWith(from) ? idOf(to + t.slice(from.length)) : mid;
+};
+// The same message under its other name. Anything that isn't one of the two comes back as it was.
+export const pageMid = (mid: string) => swapMid(mid, HOOK_MID, PAGE_MID);
+export const hookMid = (mid: string) => swapMid(mid, PAGE_MID, HOOK_MID);
+
 // Meta's rate limits. Code 4 is the app's own ("Application request limit reached"), 17 a user's, 32 a Page's,
-// 80002 / 80006 the Instagram / Messenger account budget. Once one answers, every call fails until it lifts, and each
-// failed try still counts. So the first one holds every call on that login for a while (Meta's own estimate when it
-// gives one, else 5 minutes doubling to an hour), shared through D1 setting `meta_hold` so every isolate waits, and
-// callers treat the held call like the real error: comments queue, flow messages park until it lifts (src/flows.ts),
-// the cron's background calls stand down. Seen 2026-11-27: the Unified app answered code 4 to everything for 17
-// minutes under a viral reel. 613 (the 750 private replies an hour) is one endpoint's cap, not this: the comment queue
-// paces it. Each login is its own Meta app with its own budget, so each has its own hold ("ig" / "fb", by token).
+// 80002 / 80006 the Instagram / Messenger account budget. Once one answers, every call on that budget fails until it
+// lifts, and each failed try still counts. So the first one holds every call on that budget for a while (Meta's own
+// estimate when it gives one, else 5 minutes doubling to an hour), shared through D1 setting `meta_hold` so every
+// isolate waits, and callers treat the held call like the real error: comments queue, flow messages park until it
+// lifts (src/flows.ts), the cron's background calls stand down. Seen 2026-11-27: the Unified app answered code 4 to
+// every message for 17 minutes under a viral reel. 613 (the 750 private replies an hour) is one endpoint's cap, not
+// this: the comment queue paces it.
+//
+// Which budget a call comes out of (each has its own hold). Instagram Login: one for everything ("ig"). Unified login
+// has three, told apart on the test app 2026-11-29 by which usage header answers and by what still worked while the
+// app was refused: the Meta app's own ("app": messages on the account with the system-user token, a lead's profile or
+// follow lookup with any token), the account's ("fb": reads on the account, posts, comments and comment replies), and
+// the Page's ("pg": anything with the Page's token).
 export const RATE_LIMITED = /instagram \d+ code (4|17|32|80002|80006):/;
 const HOLD_MS = 5 * 60_000;
 const MAX_HOLD_MS = 60 * 60_000;
 // Meta's usage headers say how much of the budget the last hour used (percent). Past BUSY the cron's optional calls
 // (profile pictures, the missed-message sync, comment backfill, broadcasts) wait, so what's left goes to replies.
 export const BUSY_PCT = 75;
-type Kind = "ig" | "fb";
+const KINDS = ["ig", "fb", "pg", "app"] as const;
+type Kind = (typeof KINDS)[number];
+type Login = "ig" | "fb";
 type Hold = { until: number; strikes: number };
-const kindOf = (token: string | null | undefined): Kind => (unifiedToken(token) ? "fb" : "ig");
+const loginOf = (k: Kind): Login => (k === "ig" ? "ig" : "fb");
 let store: D1Database | null = null;
-let inUse: Kind = "ig";
-const holds: Record<Kind, Hold> = { ig: { until: 0, strikes: 0 }, fb: { until: 0, strikes: 0 } };
-const setAt: Record<Kind, number> = { ig: 0, fb: 0 };
-let usage = { pct: 0, at: 0 };
+let inUse: Login = "ig";
+const noHolds = (): Record<Kind, Hold> => ({ ig: { until: 0, strikes: 0 }, fb: { until: 0, strikes: 0 }, pg: { until: 0, strikes: 0 }, app: { until: 0, strikes: 0 } });
+const holds = noHolds();
+const setAt: Record<Kind, number> = { ig: 0, fb: 0, pg: 0, app: 0 };
+let usage: Partial<Record<Kind, { pct: number; at: number }>> = {};
 let usageSaved = 0;
 // Every entry point (src/index.ts login) with what D1 has. A hold this isolate set in the last few seconds that D1
 // doesn't show yet (its write still on the way, or lost to a database blip) stands; past that D1 is the truth, so
@@ -61,16 +103,17 @@ let usageSaved = 0;
 const OWN_HOLD_MS = 10_000;
 export function useMetaState(d1: D1Database | null, hold: string | null | undefined, saved: string | null | undefined, token?: string | null): void {
   store = d1;
-  inUse = kindOf(token);
+  inUse = unifiedToken(token) ? "fb" : "ig";
   const h = parse<Partial<Record<Kind, Partial<Hold>>>>(hold) ?? {};
   const now = Date.now();
-  for (const k of ["ig", "fb"] as const) {
+  for (const k of KINDS) {
     const d = { until: Number(h[k]?.until) || 0, strikes: Number(h[k]?.strikes) || 0 };
     holds[k] = d1 && now - setAt[k] < OWN_HOLD_MS && holds[k].until > d.until ? holds[k] : d;
   }
-  const u = parse<{ pct?: number; at?: number }>(saved);
-  usage = { pct: u?.pct ?? 0, at: u?.at ?? 0 };
-  usageSaved = usage.at; // so a busy reading is written about once a minute across isolates, not once per request
+  // The last busy reading, and the budget it was read on (one saved before budgets were told apart: the login's own).
+  const u = parse<{ pct?: number; at?: number; kind?: Kind }>(saved);
+  usage = u ? { [u.kind && KINDS.includes(u.kind) ? u.kind : inUse]: { pct: u.pct ?? 0, at: u.at ?? 0 } } : {};
+  usageSaved = u?.at ?? 0; // so a busy reading is written about once a minute across isolates, not once per request
 }
 const parse = <T>(s: string | null | undefined): T | null => {
   try {
@@ -79,13 +122,20 @@ const parse = <T>(s: string | null | undefined): T | null => {
     return null;
   }
 };
-// The login in use is held.
-export const metaHeld = (now = Date.now()) => holds[inUse].until > now;
-// When every hold is over: where a stopped message waits till (a thread the other login's app owns needs that one).
-export const metaHeldUntil = () => Math.max(holds.ig.until, holds.fb.until);
-// Held, or the budget was past BUSY_PCT within the last 5 minutes.
-export const metaBusy = (now = Date.now()) => metaHeld(now) || (usage.pct >= BUSY_PCT && now - usage.at < 5 * 60_000);
-export const metaUsage = () => ({ ...usage });
+// What a call is for, which under Unified login decides its budget: messages go through the Page, or with no Page
+// known come out of the app's own; lookups of a lead (profile, follows you) always the app's own; the rest the account's.
+export type Lane = "send" | "read" | "lookup";
+const laneKind = (lane: Lane): Kind => (inUse === "ig" ? "ig" : lane === "send" ? (page ? "pg" : "app") : lane === "lookup" ? "app" : "fb");
+// The budget that lane's calls come out of is held. No lane = messages: what callers park, queue and alert on.
+export const metaHeld = (now = Date.now(), lane: Lane = "send") => holds[laneKind(lane)].until > now;
+// When messages can go again: where a stopped one waits till (a thread the other login's app owns needs that one).
+export const metaHeldUntil = () => Math.max(holds.ig.until, holds[page ? "pg" : "app"].until);
+// Held, or that budget was past BUSY_PCT within the last 5 minutes.
+export const metaBusy = (now = Date.now(), lane: Lane = "send") => {
+  const u = usage[laneKind(lane)];
+  return metaHeld(now, lane) || Boolean(u && u.pct >= BUSY_PCT && now - u.at < 5 * 60_000);
+};
+export const metaUsage = () => ({ ...(usage[laneKind("send")] ?? { pct: 0, at: 0 }) });
 
 const saveSetting = (key: string, value: string) =>
   store?.prepare(`INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value`).bind(key, value).run().catch(() => {});
@@ -127,12 +177,18 @@ export function readUsage(h: Headers): { pct: number; eta: number; seen: boolean
   return { pct, eta, seen };
 }
 
-async function noteUsage(h: Headers, now: number): Promise<number> {
+// The budget that answered. Messages, lookups and Page calls are known by what they are. Any other call is the
+// account's ("fb"), except one Meta refuses outright (a field that login doesn't have): that is counted on the app's
+// own, which shows in the usage header its answer carries (X-App-Usage, where the account's budget sends
+// X-Business-Use-Case-Usage). Its usage reading and a rate limit then belong to the app's own, not to reads.
+const answeredBy = (h: Headers, k: Kind): Kind => (k === "fb" && h.get("x-app-usage") ? "app" : k);
+
+async function noteUsage(k: Kind, h: Headers, now: number): Promise<number> {
   const { pct, eta, seen } = readUsage(h);
-  if (seen) usage = { pct, at: now };
+  if (seen) usage[k] = { pct, at: now };
   if (pct >= BUSY_PCT && now - usageSaved > 60_000) {
     usageSaved = now;
-    await saveSetting("meta_usage", JSON.stringify(usage));
+    await saveSetting("meta_usage", JSON.stringify({ pct, at: now, kind: k }));
   }
   return eta;
 }
@@ -170,8 +226,10 @@ export function midKey(mid: string | null | undefined): string | null {
 
 // A message id from the other login than the token's (from before a switch, or after a rollback): Instagram can't take
 // it back (reading an Instagram Login id with a Unified token answers code 1), so a reaction or a reply quote that names
-// it can't be sent. Instagram Login ids are base64 of "ig_d...", Unified login's of "new_ig_dm_...".
-export const otherLoginMid = (mid: string, token: string | null | undefined) => mid.startsWith(unifiedToken(token) ? "aWdfZA" : "bmV3X2lnX2RtX");
+// it can't be sent. Instagram Login ids are base64 of "ig_d...", Unified login's of "new_ig_dm_...". Through the Page
+// either one can be named (pageMid), so there it's never the other login's.
+export const otherLoginMid = (mid: string, token: string | null | undefined) =>
+  unifiedToken(token) ? !page && mid.startsWith("aWdfZA") : mid.startsWith("bmV3X2lnX2RtX");
 
 // Conversation Routing: an app that doesn't own a thread gets its events under entry.standby, same shape, instead of
 // entry.messaging. Under Unified login that's every thread another app took in the last 24h (Manychat's flows, and for a
@@ -441,38 +499,71 @@ export function parseComments(payload: unknown): MetaComment[] {
   return out;
 }
 
-export const graph = <T>(path: string, init?: RequestInit): Promise<T> => call<T>(path, init, false);
+// `lookup`: a lead's profile or follow lookup, which Unified login counts against the app's own budget (see RATE_LIMITED).
+export const graph = <T>(path: string, init?: RequestInit, lookup?: "lookup"): Promise<T> => call<T>(path, init, false, Boolean(lookup));
 // Logging in and connecting: never waits on the hold (signing in, or going back to the other login, mid-limit).
-export const graphUnheld = <T>(path: string, init?: RequestInit): Promise<T> => call<T>(path, init, true);
+export const graphUnheld = <T>(path: string, init?: RequestInit): Promise<T> => call<T>(path, init, true, false);
 
-async function call<T>(path: string, init: RequestInit | undefined, unheld: boolean): Promise<T> {
+const MESSAGES = /^\/me\/messages(\?|$)/;
+
+// A message for the Page route: the Page's token, and any message it names (a reply quote, a reaction) by the Page's id.
+function forPage(init: RequestInit | undefined, token: string): RequestInit {
+  const headers = new Headers(init?.headers);
+  headers.set("Authorization", `Bearer ${token}`);
+  let body = init?.body;
+  if (typeof body === "string") {
+    try {
+      const j = JSON.parse(body) as { reply_to?: { mid?: string }; payload?: { message_id?: string } };
+      if (j.reply_to?.mid) j.reply_to.mid = pageMid(j.reply_to.mid);
+      if (j.payload?.message_id) j.payload.message_id = pageMid(j.payload.message_id);
+      body = JSON.stringify(j);
+    } catch {
+      // not JSON: goes as it is
+    }
+  }
+  return { ...init, headers, body };
+}
+
+async function call<T>(path: string, init0: RequestInit | undefined, unheld: boolean, lookup: boolean): Promise<T> {
   // The host follows the call's own token (the Authorization header, or access_token in the query); paging links come
-  // back as full URLs on either host; "/me" is the account under Unified login.
-  const token = new Headers(init?.headers).get("Authorization")?.replace(/^Bearer /, "") ?? new URL(path, "https://x").searchParams.get("access_token");
-  const unified = unifiedToken(token);
-  const k = kindOf(token);
-  const rel = path.replace(/^https:\/\/graph\.(instagram|facebook)\.com\/v[\d.]+/, "").replace(/^\/me(?=[/?]|$)/, unified && account ? `/${account}` : "/me");
+  // back as full URLs on either host; "/me" is the account under Unified login, and the Page with the Page's token.
+  const token0 = new Headers(init0?.headers).get("Authorization")?.replace(/^Bearer /, "") ?? new URL(path, "https://x").searchParams.get("access_token");
+  const unified = unifiedToken(token0);
+  const viaPage = unified && page !== null && token0 !== page.token && MESSAGES.test(path);
+  const init = viaPage ? forPage(init0, page!.token) : init0;
+  const token = viaPage ? page!.token : token0;
+  const k: Kind = !unified ? "ig" : page && token === page.token ? "pg" : lookup || MESSAGES.test(path) ? "app" : "fb";
+  const rel = path.replace(/^https:\/\/graph\.(instagram|facebook)\.com\/v[\d.]+/, "").replace(/^\/me(?=[/?]|$)/, unified && account && k !== "pg" ? `/${account}` : "/me");
   const now = Date.now();
   if (!unheld && holds[k].until > now) throw new Error(`instagram 429 code 4: held by FewChat until ${new Date(holds[k].until).toISOString()} (Meta's rate limit)`);
   const res = await fetch(`${unified ? FB_GRAPH : IG_GRAPH}${rel}`, init);
-  const eta = k === inUse ? await noteUsage(res.headers, now) : readUsage(res.headers).eta;
-  const body = (await res.json().catch(() => ({}))) as T & { error?: { message?: string; code?: number; error_subcode?: number } };
-  if (res.ok && !body.error && holds[k].strikes && holds[k].until <= now) {
-    holds[k] = { until: 0, strikes: 0 }; // it lifted: the next limit starts over at 5 minutes
-    await clearHold(k, now);
+  const m = answeredBy(res.headers, k); // usage and a rate limit belong to the budget that answered
+  const eta = loginOf(k) === inUse ? await noteUsage(m, res.headers, now) : readUsage(res.headers).eta;
+  const body = (await res.json().catch(() => ({}))) as T & { message_id?: unknown; error?: { message?: string; code?: number; error_subcode?: number } };
+  if (viaPage && typeof body.message_id === "string") body.message_id = hookMid(body.message_id); // callers keep the webhooks' id
+  if (res.ok && !body.error && holds[m].strikes && holds[m].until <= now) {
+    holds[m] = { until: 0, strikes: 0 }; // it lifted: the next limit starts over at 5 minutes
+    await clearHold(m, now);
   }
   if (!res.ok || body.error) {
     const err = new Error(`instagram ${res.status}${body.error?.code ? ` code ${body.error.code}` : ""}: ${body.error?.message ?? "request failed"}`);
     // 2534040 = the private-replies cap, which Meta sometimes words as code 4: only comment DMs wait for that one.
-    if (RATE_LIMITED.test(err.message) && body.error?.error_subcode !== 2534040) await hold(k, now, eta);
-    if (other && token && other !== token && NOT_OWNER.test(err.message) && /^\/me\/messages(\?|$)/.test(path)) {
+    // A call that budget's hold doesn't stop (m isn't k) starts a hold but never pushes a running one further out.
+    if (RATE_LIMITED.test(err.message) && body.error?.error_subcode !== 2534040 && (m === k || holds[m].until <= now)) await hold(m, now, eta);
+    // The Page's token stopped working (the login was redone, the Page unshared): forget it, so messages go on the
+    // account again and the cron asks Meta for the Page's token anew (ensurePage in src/index.ts).
+    if (k === "pg" && body.error?.code === 190) {
+      page = null;
+      await saveSetting("page_token", "");
+    }
+    if (other && token0 && other !== token0 && NOT_OWNER.test(err.message) && MESSAGES.test(path)) {
       // The other login's app owns this thread: the same message from it. A clean refusal there (it doesn't own the
       // thread either: Manychat does; or its token is gone) throws the first error, which callers act on (src/setter.ts
       // sends those through Manychat). Anything else (a timeout, a rate limit) may mean it went out: that error stands.
       try {
-        const headers = new Headers(init?.headers);
+        const headers = new Headers(init0?.headers);
         headers.set("Authorization", `Bearer ${other}`);
-        return await call<T>(path, { ...init, headers, body: forOther(init?.body, other) }, unheld);
+        return await call<T>(path, { ...init0, headers, body: forOther(init0?.body, other) }, unheld, false);
       } catch (e) {
         throw NOT_OWNER.test(String(e)) || / code 190:/.test(String(e)) ? err : e;
       }
@@ -569,11 +660,22 @@ export async function recentStories(token: string): Promise<Story[]> {
   return (await graph<{ data: Story[] }>(`/me/stories?${q}`, { headers: { Authorization: `Bearer ${token}` } })).data;
 }
 
+// One message by its id. Unified login: through the Page when there is one (its budget, and it gives the attachment
+// fields the account's route refuses), else it comes out of the app's own budget. The answer keeps the id it was asked by.
+export async function fetchMessage<T extends { id?: string }>(token: string, mid: string, fields: string): Promise<T> {
+  const routed = unifiedToken(token) && page !== null;
+  const m = await graph<T>(`/${encodeURIComponent(routed ? pageMid(mid) : mid)}?fields=${encodeURIComponent(fields)}`, { headers: { Authorization: `Bearer ${routed ? page!.token : token}` } }, "lookup");
+  if (routed && m.id) m.id = mid;
+  return m;
+}
+
 export async function fetchProfile(token: string, leadId: string): Promise<{ username: string | null; name: string | null; pic: string | null }> {
   try {
-    const p = await graph<{ username?: string; name?: string; profile_pic?: string }>(`/${leadId}?fields=name,username,profile_pic`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
+    const p = await graph<{ username?: string; name?: string; profile_pic?: string }>(
+      `/${leadId}?fields=name,username,profile_pic`,
+      { headers: { Authorization: `Bearer ${token}` } },
+      "lookup",
+    );
     return { username: p.username ?? null, name: p.name ?? null, pic: p.profile_pic ?? null };
   } catch {
     return { username: null, name: null, pic: null };
@@ -649,10 +751,19 @@ export async function subscribeTaps(token: string): Promise<void> {
 // Unified login: was the Facebook Page the account is linked to shared at login? Without it Meta delivers comments but
 // not DMs. The system user's own /me, not the account's (checked on a live token 2026-11-27: each Page with its
 // instagram_business_account).
-export async function pageShared(token: string, accountId: string): Promise<boolean> {
-  const r = await fetch(`${FB_GRAPH}/me/assigned_pages?fields=instagram_business_account&limit=100`, { headers: { Authorization: `Bearer ${token}` } });
-  const body = (await r.json().catch(() => ({}))) as { data?: { instagram_business_account?: { id?: string } }[] };
-  return (body.data ?? []).some((p) => p.instagram_business_account?.id === accountId);
+async function assignedPage(token: string, accountId: string): Promise<{ id?: string; access_token?: string } | undefined> {
+  const r = await fetch(`${FB_GRAPH}/me/assigned_pages?fields=id,access_token,instagram_business_account&limit=100`, { headers: { Authorization: `Bearer ${token}` } });
+  const body = (await r.json().catch(() => ({}))) as { data?: { id?: string; access_token?: string; instagram_business_account?: { id?: string } }[]; error?: { message?: string } };
+  if (!r.ok || body.error) throw new Error(`assigned pages: ${body.error?.message ?? r.status}`);
+  return (body.data ?? []).find((p) => p.instagram_business_account?.id === accountId);
+}
+export const pageShared = async (token: string, accountId: string): Promise<boolean> => Boolean(await assignedPage(token, accountId).catch(() => undefined));
+
+// That Page and its own token, which messages go out on (see `page`). Null when it wasn't shared; throws when Meta
+// couldn't be asked, which says nothing about the Page.
+export async function linkedPage(token: string, accountId: string): Promise<{ id: string; token: string } | null> {
+  const p = await assignedPage(token, accountId);
+  return p?.id && p.access_token ? { id: p.id, token: p.access_token } : null;
 }
 
 // Instagram sends a heart as a bare "❤" (U+2764), which browsers draw as a white text glyph. One pictograph without the

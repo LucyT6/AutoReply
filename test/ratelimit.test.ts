@@ -150,7 +150,7 @@ describe("Meta's rate limit", () => {
     headers = { "x-app-usage": JSON.stringify({ call_count: 81, total_time: 12, total_cputime: 9 }) };
     await send("b");
     expect(metaBusy()).toBe(true);
-    expect(JSON.parse((await db.getSetting(d1, "meta_usage"))!)).toEqual({ pct: 81, at: T0 });
+    expect(JSON.parse((await db.getSetting(d1, "meta_usage"))!)).toEqual({ pct: 81, at: T0, kind: "ig" });
     headers = {};
     await send("c"); // no reading: the last one stands
     expect(metaBusy()).toBe(true);

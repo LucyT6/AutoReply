@@ -182,17 +182,20 @@ describe("password form", () => {
 describe("Unified login (Meta apps created since late October 2026)", () => {
   const ACCT = "17841499999999999";
   let accounts: { id: string; username?: string }[] = [];
+  let pages: Response | object[] = [];
   let handle = "";
   const unifiedEnv = (): Env => ({ ...makeEnv(), META_IG_APP_ID: "1234567890", META_LOGIN_CONFIG_ID: "cfg42" });
   beforeEach(async () => {
     handle = (await (await worker.fetch(new Request("https://x/login"), makeEnv(), ctx)).text()).match(/name="username"[^>]*value="([^"]+)"/)![1];
     accounts = [{ id: ACCT, username: handle }];
+    pages = [];
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string) => {
         calls.push(url);
         if (url.includes("graph.facebook.com/v26.0/oauth/access_token")) return Response.json({ access_token: "EAAsuat" });
         if (url.includes("graph.facebook.com/v26.0/me/assigned_instagram_accounts")) return Response.json({ data: accounts });
+        if (url.includes("graph.facebook.com/v26.0/me/assigned_pages")) return pages instanceof Response ? pages.clone() : Response.json({ data: pages });
         return Response.json({});
       }),
     );
@@ -221,6 +224,20 @@ describe("Unified login (Meta apps created since late October 2026)", () => {
     await worker.fetch(withCookie("/admin/dashboard", cookieOf(res)), env, ctx);
     expect(calls.some((u) => u.startsWith(`https://graph.facebook.com/v26.0/${ACCT}?fields=`))).toBe(true);
     expect(calls.some((u) => u.includes("graph.instagram.com"))).toBe(false);
+  });
+
+  it("every login saves the Page messages go out through; one that no longer shares it drops it, a failed lookup doesn't", async () => {
+    const env = unifiedEnv();
+    const saved = async () => [await db.getSetting(env.DB, "page_id"), await db.getSetting(env.DB, "page_token")];
+    pages = [{ id: "163200000000001", access_token: "EAApage", instagram_business_account: { id: ACCT } }];
+    expect((await loginFlow(env)).status).toBe(303);
+    expect(await saved()).toEqual(["163200000000001", "EAApage"]);
+    pages = Response.json({ error: { message: "An unknown error occurred", code: 1 } }, { status: 500 }); // Meta couldn't be asked
+    expect((await loginFlow(env)).status).toBe(303); // signing in still works
+    expect(await saved()).toEqual(["163200000000001", "EAApage"]);
+    pages = [{ id: "777", access_token: "EAAother", instagram_business_account: { id: "17841400000000001" } }]; // another account's Page only
+    expect((await loginFlow(env)).status).toBe(303);
+    expect(await saved()).toEqual([null, null]);
   });
 
   it("turns away a login that shares another account, or none, with a reason", async () => {
