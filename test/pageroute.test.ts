@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { makeD1 } from "./d1shim";
 import * as db from "../src/db";
 import worker from "../src/index";
-import { fetchMessage, fetchProfile, graph, hookMid, metaBusy, metaHeld, pageMid, react, sendText, useAccount, useMetaState, usePage } from "../src/meta";
+import { fetchMessage, fetchProfile, graph, hookMid, metaBusy, metaHeld, pageMid, react, sendText, useAccount, useMetaState, useOtherToken, usePage } from "../src/meta";
 import type { Env } from "../src/setter";
 
 // Unified login sends messages through the account's Facebook Page (`page` in src/meta.ts): the Page's own budget,
@@ -288,6 +288,25 @@ describe("the Page is found and kept by the Worker", () => {
     await db.setSetting(env.DB, "ig_account_id", ACCT);
     await cron(env);
     expect(asked()).toBe(0);
+  });
+});
+
+describe("refusals callers tell by their words", () => {
+  const refuse = (message: string, error_subcode: number) => Response.json({ error: { message, code: 100, error_subcode } }, { status: 400 });
+
+  it("too many new conversations reads as 'thread does not exist' however the Page words it (the comment queue goes by that)", async () => {
+    answer = () => refuse("Cannot start a conversation with this person right now", 2534001);
+    await expect(sendText(SYS, LEAD, "a")).rejects.toThrow(/instagram 400 code 100: Cannot start a conversation with this person right now \(the thread does not exist\)/);
+    answer = () => refuse("The thread owner has archived or deleted this conversation, or the thread does not exist.", 2534001);
+    await expect(sendText(SYS, LEAD, "a")).rejects.toThrow(/or the thread does not exist\.$/); // already says it: untouched
+  });
+
+  it("a message the other login's app sent for us comes back under the webhooks' id too", async () => {
+    useOtherToken("IGAAold");
+    answer = (c) => (c.auth === "Bearer EAApage" ? refuse("The action is invalid as it's not the thread owner", 2534037) : Response.json({ recipient_id: LEAD, message_id: PAGED }));
+    expect(await sendText(SYS, LEAD, "a")).toBe(HOOK);
+    expect(calls.map((c) => c.auth)).toEqual(["Bearer EAApage", "Bearer IGAAold"]);
+    useOtherToken(null);
   });
 });
 

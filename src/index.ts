@@ -109,10 +109,13 @@ async function login(env: Env): Promise<void> {
 // from the cron instead (ensurePage), asking Meta at most every 10 minutes. A login that didn't share the Page drops
 // the one saved before (messages go on the account again); when Meta couldn't be asked, what's saved stays. Never
 // throws: a sign-in doesn't fail over it.
-async function savePage(env: Env, token: string, accountId: string): Promise<void> {
+type Page = { id: string; token: string };
+// The Page and its token; null = this login didn't share it; undefined = Meta couldn't be asked.
+const findPage = (token: string, accountId: string): Promise<Page | null | undefined> => linkedPage(token, accountId).catch(() => undefined);
+async function keepPage(env: Env, p: Page | null | undefined): Promise<void> {
   try {
     await setSetting(env.DB, "page_checked_at", String(Date.now()));
-    const p = await linkedPage(token, accountId);
+    if (p === undefined) return;
     if (!p) {
       await env.DB.prepare(`DELETE FROM settings WHERE key IN ('page_id', 'page_token')`).run();
       return;
@@ -123,6 +126,7 @@ async function savePage(env: Env, token: string, accountId: string): Promise<voi
     console.error("the Page wasn't saved (the cron asks again):", e);
   }
 }
+const savePage = async (env: Env, token: string, accountId: string): Promise<void> => keepPage(env, await findPage(token, accountId));
 async function ensurePage(env: Env, now: number): Promise<void> {
   if (!env.META_LOGIN_CONFIG_ID) return;
   const { results } = await env.DB.prepare(`SELECT key, value FROM settings WHERE key IN ('ig_token', 'ig_account_id', 'page_token', 'page_checked_at')`).all<{ key: string; value: string }>();
@@ -235,20 +239,23 @@ async function handleAuth(req: Request, env: Env, pathname: string): Promise<Res
     // the token is the switch, then the old app stops. Anything already running finishes on the old token.
     const previous = await getSetting(env.DB, "ig_token");
     const moving = Boolean(previous && unifiedToken(previous) !== unifiedToken(token));
-    // Unified login only delivers DMs when the Page the account is linked to was shared (comments come either way), so a
-    // move without it would quietly leave DMs to the per-minute sync: refuse it, nothing changes.
-    if (moving && unified && !(await pageShared(token, unified.userId))) {
+    // Unified login only delivers DMs when the Page the account is linked to was shared (comments come either way), and
+    // messages go out through that Page on its own token: a move without both would quietly leave DMs to the per-minute
+    // sync and put every message on the app's own small budget. Refuse it, nothing changes.
+    const linked = unified ? await findPage(token, unified.userId) : null;
+    if (moving && unified && !linked) {
       return withCleared(loginPage("Nothing moved: Meta didn't share the Facebook Page your Instagram is linked to, and without it your DMs wouldn't arrive. Open /auth/start again and pick that Page too.", req));
     }
     if (unified) useAccount(unified.userId);
     await subscribe(token);
+    // What the first request after the switch needs is saved before it: the Page, and the login to fall back on.
+    if (unified) await keepPage(env, linked);
+    if (moving) await setSetting(env.DB, "ig_token_previous", previous!); // what to go back to, with /auth/start
     await setSetting(env.DB, "ig_token", token);
     await setSetting(env.DB, "ig_token_at", String(Date.now()));
     await setSetting(env.DB, "ig_user_id", userId);
     if (unified) await setSetting(env.DB, "ig_account_id", userId); // every later request addresses the account by it
-    if (unified) await savePage(env, token, userId);
     if (moving) {
-      await setSetting(env.DB, "ig_token_previous", previous!); // what to go back to, with /auth/start
       useOtherToken(previous!);
       await subscribeTaps(previous!).catch((e) => console.error("old login's subscription stays as it was (only its taps count):", e));
     }

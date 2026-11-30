@@ -3,7 +3,7 @@ import { makeD1 } from "./d1shim";
 import * as db from "../src/db";
 import worker from "../src/index";
 import { hasSession, sessionCookie } from "../src/session";
-import { graph, hmacHex, useAccount, useOtherToken } from "../src/meta";
+import { graph, hmacHex, useAccount, useMetaState, useOtherToken, usePage } from "../src/meta";
 import type { Env } from "../src/setter";
 
 const OWNER = "17840000000000001";
@@ -329,6 +329,34 @@ describe("graph()", () => {
     expect(seen).toHaveLength(1);
     useOtherToken(null);
   });
+
+  it("through the Page too, and by the refusal's subcode when the words differ", async () => {
+    const seen: { url: string; auth: string | null }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        seen.push({ url, auth: new Headers(init?.headers).get("Authorization") });
+        return url.startsWith("https://graph.facebook.com")
+          ? Response.json({ error: { message: "This app does not have ownership of the thread", code: 10, error_subcode: 2534037 } }, { status: 400 })
+          : Response.json({ message_id: "aWdfZAold" });
+      }),
+    );
+    useMetaState(null, null, null); // the rate limit the test above ended on
+    useAccount("1784");
+    usePage({ id: "1632", token: "EAApage" });
+    const send = () => graph<{ message_id: string }>("/me/messages", { method: "POST", headers: { Authorization: "Bearer EAAnew", "Content-Type": "application/json" }, body: JSON.stringify({ recipient: { id: "5" }, message: { text: "a" } }) });
+    // No other login to try: the error says it in the words callers match (the Manychat fallback in src/setter.ts).
+    await expect(send()).rejects.toThrow(/instagram 400 code 10: This app does not have ownership of the thread \(not the thread owner\)/);
+    seen.length = 0;
+    useOtherToken("IGAAold");
+    expect(await send()).toEqual({ message_id: "aWdfZAold" });
+    expect(seen.map((s) => [s.url, s.auth])).toEqual([
+      ["https://graph.facebook.com/v26.0/me/messages", "Bearer EAApage"],
+      ["https://graph.instagram.com/v26.0/me/messages", "Bearer IGAAold"],
+    ]);
+    useOtherToken(null);
+    usePage(null);
+  });
 });
 
 describe("moving a live install from Instagram Login to Unified login, with no gap", () => {
@@ -337,10 +365,10 @@ describe("moving a live install from Instagram Login to Unified login, with no g
   const admin = (path: string) => new Request(`https://x${path}`, { headers: { Authorization: `Basic ${btoa("j:pw")}` } });
   let log: string[] = [];
   let next = "EAAnew";
-  let pages: { instagram_business_account?: { id: string } }[] = [];
+  let pages: { id?: string; access_token?: string; instagram_business_account?: { id: string } }[] = [];
   beforeEach(() => {
     log = [];
-    pages = [{ instagram_business_account: { id: OWNER } }];
+    pages = [{ id: "163200000000001", access_token: "EAApage", instagram_business_account: { id: OWNER } }];
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string, init?: RequestInit) => {
@@ -450,11 +478,36 @@ describe("moving a live install from Instagram Login to Unified login, with no g
 
   it("refuses the move when the Page the account is linked to wasn't shared: nothing changes", async () => {
     const env = await live();
-    pages = [{ instagram_business_account: { id: "17841400000000009" } }];
+    pages = [{ id: "777", access_token: "EAAother", instagram_business_account: { id: "17841400000000009" } }];
     const { done } = await move(env, "/auth/start");
     expect(await done.text()).toContain("Nothing moved");
     expect(await db.getSetting(env.DB, "ig_token")).toBe("IGAAold");
     expect(log.some((l) => l.includes("subscribed_apps"))).toBe(false);
+    // ...or was shared without its token, which messages need: the same.
+    pages = [{ id: "163200000000001", instagram_business_account: { id: OWNER } }];
+    expect(await (await move(env, "/auth/start")).done.text()).toContain("Nothing moved");
+    expect(await db.getSetting(env.DB, "ig_token")).toBe("IGAAold");
+  });
+
+  it("the move saves the Page and the login to fall back on before the token that makes it the one in use", async () => {
+    const env = await live();
+    const order: string[] = [];
+    const prepare = env.DB.prepare.bind(env.DB);
+    env.DB.prepare = ((sql: string) => {
+      const st = prepare(sql);
+      const bind = st.bind.bind(st);
+      st.bind = ((...a: unknown[]) => {
+        if (/INSERT INTO settings/.test(sql) && typeof a[0] === "string") order.push(a[0]);
+        return bind(...a);
+      }) as typeof st.bind;
+      return st;
+    }) as typeof env.DB.prepare;
+    expect((await move(env, "/auth/start")).done.status).toBe(303);
+    const at = (k: string) => order.indexOf(k);
+    expect(at("page_token")).toBeGreaterThan(-1);
+    expect(at("page_token")).toBeLessThan(at("ig_token"));
+    expect(at("ig_token_previous")).toBeLessThan(at("ig_token"));
+    expect([await db.getSetting(env.DB, "page_id"), await db.getSetting(env.DB, "page_token"), await db.getSetting(env.DB, "ig_token_previous")]).toEqual(["163200000000001", "EAApage", "IGAAold"]);
   });
 
   it("the old app's deauthorize only drops the old token, never the one in use", async () => {

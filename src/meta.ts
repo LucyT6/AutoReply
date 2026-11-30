@@ -546,7 +546,14 @@ async function call<T>(path: string, init0: RequestInit | undefined, unheld: boo
     await clearHold(m, now);
   }
   if (!res.ok || body.error) {
-    const err = new Error(`instagram ${res.status}${body.error?.code ? ` code ${body.error.code}` : ""}: ${body.error?.message ?? "request failed"}`);
+    // Two refusals callers tell by their words, whichever way a route words them: subcode 2534037 is "not the thread
+    // owner" (the retry below, the Manychat fallback in src/setter.ts) and 2534001 is "the thread does not exist"
+    // (too many new conversations: the comment queue in src/comments.ts). The words are always in the message.
+    const said = body.error?.message ?? "request failed";
+    const sub = body.error?.error_subcode;
+    const why =
+      sub === 2534037 && !NOT_OWNER.test(said) ? `${said} (not the thread owner)` : sub === 2534001 && !/thread does not exist/i.test(said) ? `${said} (the thread does not exist)` : said;
+    const err = new Error(`instagram ${res.status}${body.error?.code ? ` code ${body.error.code}` : ""}: ${why}`);
     // 2534040 = the private-replies cap, which Meta sometimes words as code 4: only comment DMs wait for that one.
     // A call that budget's hold doesn't stop (m isn't k) starts a hold but never pushes a running one further out.
     if (RATE_LIMITED.test(err.message) && body.error?.error_subcode !== 2534040 && (m === k || holds[m].until <= now)) await hold(m, now, eta);
@@ -563,7 +570,10 @@ async function call<T>(path: string, init0: RequestInit | undefined, unheld: boo
       try {
         const headers = new Headers(init0?.headers);
         headers.set("Authorization", `Bearer ${other}`);
-        return await call<T>(path, { ...init0, headers, body: forOther(init0?.body, other) }, unheld, false);
+        const sent = await call<T & { message_id?: unknown }>(path, { ...init0, headers, body: forOther(init0?.body, other) }, unheld, false);
+        // An Instagram Login app names what it sent like the Page does: Unified login's callers keep the webhooks' id.
+        if (unified && typeof sent.message_id === "string") sent.message_id = hookMid(sent.message_id);
+        return sent;
       } catch (e) {
         throw NOT_OWNER.test(String(e)) || / code 190:/.test(String(e)) ? err : e;
       }
