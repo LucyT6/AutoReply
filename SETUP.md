@@ -49,12 +49,14 @@ If it pauses earlier:
 
 ## 3. The Meta app (you click when you can, they sign in)
 
-**Do the clicks yourself when you can.** If you have a browser tool that acts in the user's own browser (Claude in Chrome, or computer use), do the steps below in it yourself, in their signed-in browser: create the app, the configuration, the redirect, the permissions, the App settings, Publish. Hand over only what's theirs:
+**Do the clicks yourself when you can.** If you have a browser tool that acts in the user's own browser (Claude in Chrome, or computer use), do the steps below in it yourself, in their signed-in browser: create the app, check the Instagram account is in the portfolio and linked to a Facebook Page (step 3), the configuration, the redirect, the permissions, the App settings, Publish, the tester invite (step 9). Don't skip or reorder them, and don't treat the Page or the tester invite as optional: an install without them looks finished and then fails quietly (no DMs, or Meta's 200-calls-an-hour limit on the first busy post). Hand over only what's theirs:
 
 - **Logging in** to Facebook, and any password Meta asks for on the way (it re-asks when an app is created). Never type a password.
 - **Registering as a Meta developer** (step 1): Meta sends codes to their phone or email and asks them to accept its terms.
 - **Creating a business portfolio** if they have none (step 2): their name and business email.
 - **Adding their Instagram account to the portfolio** if it isn't there (step 3): it asks for their Instagram login.
+- **A new Facebook Page**, only if the Instagram account has none to link (step 3): ask what to call it, then create it once they've said yes. Linking a Page they already have is a click you do.
+- **Accepting the tester invite** inside Instagram (step 9): you add the tester on Meta's side; the Accept is on their Instagram account, so they click it, or you do only after they've said yes to exactly that.
 - **The App secret**: they paste it into `.env` after `META_APP_SECRET=` (you run setup, so nothing prompts them; if they run `npm run setup` in their own terminal, it asks with the input hidden). Don't read it off the page yourself. The App ID and Configuration ID aren't secret: read them and pass them as `--app-id` / `--config-id`.
 - **Meta's final sharing screen** (business portfolio, Page, Instagram account, Confirm) when they log in to FewChat: it grants access to their account, so they click it, or you do only after they've said yes to exactly that.
 
@@ -68,7 +70,7 @@ The steps (Unified login), so you can answer questions (in every address, `<url>
 
 1. developers.facebook.com/apps, logged in with the Facebook account that manages the Instagram account. Register as a developer if asked.
 2. **Create app** → any name → use case **Content management → Manage messaging & content on Instagram** → their business portfolio (or a new one) → **Create app**.
-3. The Instagram account must be in that business portfolio (business.facebook.com/settings → Accounts → Instagram accounts). That's how it's picked at login: no Instagram password.
+3. The Instagram account must be in that business portfolio (business.facebook.com/settings → Accounts → Instagram accounts; that's how it's picked at login, with no Instagram password) **and linked to a Facebook Page in the same portfolio**: click the account → **Connected assets** should list a Page. If it lists none, connect one there; if they have no Page, create one first (Accounts → Pages → Add → Create a new Facebook Page; any name, it can stay empty). Required, not optional: see "The Page" below.
 4. Dashboard → **Customize the Manage messaging & content on Instagram use case** → **API setup with Unified login** ("API setup with Instagram login is not available for newer apps" is expected) → **Create new configuration** → **Create from template**. Note the **Configuration ID** (its token never expires).
 5. **Register a new redirect URL** on the same page: `<url>/auth/callback`, Save.
 6. **Use cases → Customize → Permissions and features**: **Add** `business_management` and `pages_show_list`. The configuration only offers permissions the use case has.
@@ -78,7 +80,7 @@ The steps (Unified login), so you can answer questions (in every address, `<url>
 
 The webhook isn't a step: setup sets it (`connectWebhook` in `scripts/setup.mjs`, `POST /<app id>/subscriptions` with the app's own token), and `npm run check` confirms it points at their address. If Meta refuses, setup prints the manual way (API setup with Unified login → 3. Configure webhooks).
 
-**The Page is what makes DMs arrive.** At login Meta asks for a business portfolio, a Page (marked optional) and the Instagram account. If the Instagram account is linked to a Facebook Page (Business settings → Instagram accounts → the account → Connected assets) and that Page isn't shared, comments still arrive by webhook but DMs never do (Meta documents this as a temporary limitation; confirmed live 2026-11-27). FewChat's missed-DM sync still records them within a minute, so nothing is lost, but automations and the AI answer late. Fix: log in again (`<url>/auth/start`) and share the Page.
+**The Page: every install links one and shares it at login.** Two things depend on it. (1) DMs arriving: at login Meta asks for a business portfolio, a Page (Meta marks it optional; for FewChat it isn't) and the Instagram account. If the Instagram account is linked to a Facebook Page and that Page isn't shared, comments still arrive by webhook but DMs never do (Meta documents this as a temporary limitation; confirmed live 2026-11-27); the missed-DM sync records them a minute late, so automations and the AI answer late. (2) Meta's limits: FewChat sends every message through the Page, which Meta counts on the Page's own budget. With no Page shared, messages come out of the Meta app's own budget, about 200 calls an hour for a one-user app, and a busy post runs into "Application request limit reached" (code 4) within minutes. `npm run check` has a line for it ("Your Facebook Page is shared"). Fix when it's missing: link a Page (step 3), log in again at `<url>/auth/start` and share it.
 
 The older steps (Instagram login):
 
@@ -106,10 +108,10 @@ It stores the secret, puts the final version live and pauses at "Connect your In
 
 ## 4. Connect Instagram
 
-Tell the user to, on a computer (the button isn't shown on phones):
+On a computer (the button isn't shown on phones). With a browser tool, open the page and click the button yourself; Meta's sharing screen is theirs (section 3):
 
 1. Open `<url>/login` and click **Log in with Instagram**.
-2. Log in as the account they gave in step 1 and approve. On a Unified login app, Meta asks which assets to share: their business portfolio, the Facebook Page the Instagram account is linked to, and that Instagram account only. The first sign-in connects the account; any other Instagram account is turned away.
+2. Log in as the account they gave in step 1 and approve. On a Unified login app, Meta asks which assets to share: their business portfolio, **the Facebook Page the Instagram account is linked to** (step 3; Meta marks it optional, pick it anyway), and that Instagram account only. The first sign-in connects the account; any other Instagram account is turned away.
 
 If Meta shows an error instead, it names the cause (the redirect URL from step 5, or the tester invite: step 9, older apps step 8). FewChat's own errors say what to fix ("Meta didn't share an Instagram account" = `business_management` is missing from the configuration). They can always get in with the password from `MY-SETUP.md` on the same page, then click **Connect Instagram** at the top left.
 
@@ -119,7 +121,7 @@ Then run:
 npm run check
 ```
 
-Every line should have a ✓ except "Nothing has ever arrived from Instagram", which is next.
+Every line should have a ✓ except "Nothing has ever arrived from Instagram", which is next. On a Unified login app, don't go on until "Your Facebook Page is shared" has its ✓: if it doesn't, link the Page (step 3), open `<url>/auth/start`, share it, and check again.
 
 ## 5. Prove it
 

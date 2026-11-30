@@ -36,6 +36,7 @@ It's open source and runs on your own Cloudflare account through Instagram's off
 | --- | --- | --- |
 | An Instagram **professional** account | Free | Business or Creator. Switch in the Instagram app: Settings → Account type and tools. |
 | A Facebook account | Free | Used once, to register your own app with Meta. Instagram requires that for any DM tool. |
+| A Facebook Page linked to your Instagram | Free | Your DMs are sent through it, which keeps you clear of Meta's tightest limit. Setup links one, or makes an empty one if you have none. |
 | A Cloudflare account | $5 a month | This is where FewChat runs. Setup creates the account with you. Setting up and trying FewChat is free; real use needs Workers Paid. See [What it costs](#what-it-costs). |
 | A computer with Node.js 22+ | Free | Mac, Windows or Linux. Get it from [nodejs.org](https://nodejs.org) (the big "LTS" button). |
 

@@ -481,7 +481,7 @@ async function webhookAnswers(c) {
   return false;
 }
 function settings(c) {
-  const r = sql(c, `SELECT key, value FROM settings WHERE key IN ('ig_token', 'ig_token_at', 'ig_account_id', 'webhook_at', 'ig_profile')`);
+  const r = sql(c, `SELECT key, value FROM settings WHERE key IN ('ig_token', 'ig_token_at', 'ig_account_id', 'webhook_at', 'ig_profile', 'page_id')`);
   return r.ok ? Object.fromEntries(r.rows.map((x) => [x.key, x.value])) : null;
 }
 // Unified login's token only works on graph.facebook.com, with the account's id in place of "me" (src/meta.ts).
@@ -508,6 +508,9 @@ const UNIFIED_FIELDS = [...WEBHOOK_FIELDS, "standby"];
 const notLive = (c) => (c.login === "unified" ? "step 8" : "step 9");
 const noHook = (c) =>
   c.login === "unified" ? "its webhook isn't set (`npm run setup` sets it again), or your Instagram account hasn't accepted the Instagram tester invite (step 9)" : "its webhook wasn't saved (step 5)";
+// Unified login without the account's Facebook Page: what it costs, and the way back.
+const NO_PAGE = "Without it your DMs can arrive late or not at all, and Meta caps your messages at about 200 calls an hour.";
+const pageFix = (c) => `Link a Page to your Instagram account (step 3 in MY-SETUP.md), then open ${c.url}/auth/start and pick that Page when Meta asks. That login saves it right away.`;
 function metaSteps(c) {
   const host = c.url.replace(/^https:\/\//, "");
   const webhook = `   - Callback URL: \`${c.url}/meta\`\n   - Verify token: \`${readEnv().META_VERIFY_TOKEN ?? "(in .env: META_VERIFY_TOKEN)"}\`\n   - Fields: ${WEBHOOK_FIELDS.map((f) => `\`${f}\``).join(", ")}`;
@@ -518,11 +521,11 @@ function metaSteps(c) {
     return [
       `1. Open https://developers.facebook.com/apps and log in with the Facebook account that manages your Instagram. If it asks you to register as a developer, say yes (free).`,
       `2. Click **Create app**. Name it anything (for example "FewChat"). On **Use cases**, pick **Content management** on the left, then **Manage messaging & content on Instagram**. On **Business**, pick your business portfolio (or make one: it's free). Then **Next** until **Create app**.`,
-      `3. Your Instagram account has to be in that business portfolio: it's how you'll pick it at login, with no Instagram password. If it isn't yet, add it at https://business.facebook.com/settings → **Accounts → Instagram accounts → Add**.`,
+      `3. Your Instagram account has to be in that business portfolio **and linked to a Facebook Page in it**. Open https://business.facebook.com/settings → **Accounts → Instagram accounts**. If @${c.instagram_handle} isn't listed, click **Add** (it asks for your Instagram login). Then click the account and look at **Connected assets**: a Facebook Page should be listed. If none is, add one there. No Page at all? Make one first under **Accounts → Pages → Add → Create a new Facebook Page** (any name; it can stay empty), then connect it.\n\n   Don't skip the Page. FewChat sends your DMs through it: without it Instagram may not deliver your DMs to FewChat at all, and Meta caps your messages at about 200 calls an hour, which one busy post uses up.`,
       `4. On the app's dashboard click **Customize the Manage messaging & content on Instagram use case**. You land on **API setup with Unified login** (Meta says "API setup with Instagram login is not available for newer apps": that's expected). Under **1. Configure your app**, click **Create new configuration**, then **Create from template**. Copy the **Configuration ID** it shows: setup asks for it at the end.`,
       `5. Under **Register a new redirect URL** on the same page, paste \`${c.url}/auth/callback\` and click **Save**.`,
       `6. In the left menu open **Use cases**, then **Customize**, then **Permissions and features**. Find \`business_management\` and click **Add** (without it the login works but FewChat can't see your account), then do the same for \`pages_show_list\`.`,
-      `7. In the left menu open **Facebook Login for Business → Configurations**, click **Edit** on the configuration, and click **Next** to the end:\n   - Assets: tick **Pages** and untick **Ad accounts**. (When you log in, you'll share the Facebook Page your Instagram is linked to: without it Instagram sends FewChat your comments but **not your DMs**. No linked Page? Just leave the Page empty then.)\n   - Permissions: tick \`business_management\` and \`pages_show_list\`; keep \`instagram_basic\`, \`instagram_manage_messages\` and \`instagram_manage_comments\`; untick the ads ones and \`instagram_content_publish\`. **Save**.`,
+      `7. In the left menu open **Facebook Login for Business → Configurations**, click **Edit** on the configuration, and click **Next** to the end:\n   - Assets: tick **Pages** and untick **Ad accounts**. (When you log in, you'll share the Facebook Page from step 3: without it Instagram sends FewChat your comments but **not your DMs**.)\n   - Permissions: tick \`business_management\` and \`pages_show_list\`; keep \`instagram_basic\`, \`instagram_manage_messages\` and \`instagram_manage_comments\`; untick the ads ones and \`instagram_content_publish\`. **Save**.`,
       `8. In the left menu open **App settings → Basic** and fill in, then **Save changes**:\n${basic}\n   At the top of that page are the **App ID** and the **App secret** (click Show). Setup asks for both at the end. Then click **Publish** in the left menu and **Publish** again. (No App Review: your own account is enough.)\n\n   The webhook (where Instagram sends your DMs and comments) isn't a step: setup sets it on your app by itself once it has the App ID and secret.`,
       `9. ${tester} (Some accounts work without this, but where it's needed Meta shows no error: your Inbox just stays empty. So do it either way.)`,
     ];
@@ -567,8 +570,8 @@ When that's done, run \`npm run setup\` again: it asks for ${c.login === "unifie
 ## Connect your Instagram account (after the Meta app)
 
 1. On a computer, open ${c.url}/login and click **Log in with Instagram**.
-2. ${c.login === "unified" ? `Meta opens as your Facebook account: pick your business portfolio, **the Facebook Page your Instagram is linked to** (Business settings → Instagram accounts → your account → Connected assets shows which), and @${c.instagram_handle} only. Then **Next**, **Confirm**, **Finish**.` : `Log in as @${c.instagram_handle} and approve the three permissions.`} That connects your account.
-3. Run \`npm run check\`: it tells you whether everything is working.
+2. ${c.login === "unified" ? `Meta opens as your Facebook account: pick your business portfolio, **the Facebook Page your Instagram is linked to** (the one from step 3), and @${c.instagram_handle} only. Then **Next**, **Confirm**, **Finish**.` : `Log in as @${c.instagram_handle} and approve the three permissions.`} That connects your account.
+3. Run \`npm run check\`: it tells you whether everything is working${c.login === "unified" ? ", including whether the Page was shared" : ""}.
 
 If the button gives an error, log in with the password instead and click **Connect Instagram** at the top left.
 
@@ -698,6 +701,13 @@ async function connectInstagram(c) {
   }
   const me = await instagram(c, s, "/me?fields=username");
   ok(`Instagram is connected${me?.username ? ` as @${me.username}` : ""}`);
+  if (c.login === "unified") {
+    if (s.page_id) ok("Your Facebook Page is shared (your messages go out through it)");
+    else {
+      warn("Your Facebook Page wasn't shared at login. " + NO_PAGE);
+      info(pageFix(c));
+    }
+  }
   if (s.webhook_at) return ok(`Instagram is sending FewChat your messages (last one ${ago(Number(s.webhook_at))})`);
   if (!TTY) return warn("No message has arrived from Instagram yet. Send your account a DM from another account, then run `npm run check`.");
   say("  Now the real test: from " + bold("another") + " Instagram account (a friend's, or a spare), send your account a DM.");
@@ -875,6 +885,11 @@ async function check() {
   const fields = subs?.data?.[0]?.subscribed_fields ?? [];
   if (fields.includes("messages") && fields.includes("comments")) ok("Subscribed to your DMs and comments");
   else if (subs) no("Instagram isn't set to send your DMs and comments here", `Open ${c.url}/auth/start and approve again: that switches them on.`);
+
+  if (c.login === "unified") {
+    if (s.page_id) ok("Your Facebook Page is shared (messages go out through it)");
+    else no("Your Facebook Page isn't shared with FewChat", `${NO_PAGE} ${pageFix(c)}`);
+  }
 
   if (!s.webhook_at) {
     no("Nothing has ever arrived from Instagram", `Send your account a DM from another account. Still nothing? The Meta app isn't published (${notLive(c)} in MY-SETUP.md), or ${noHook(c)}.`);
