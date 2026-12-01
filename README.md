@@ -2,12 +2,10 @@
 
 有人在你的 Reel 留言打關鍵字，就自動私訊他你準備好的連結。
 
-AutoReply 是 [FewChat](https://github.com/jasonc00person/fewchat) 的繁體中文版。原作者是 [Jason Cooperson](https://www.instagram.com/jasoncooperson/)，本專案在他的開源作品上加入中文功能，依 [MIT 授權](LICENSE) 分享。
-
 > [!IMPORTANT]
-> **軟體免費，但正式使用需要付費。** 依原作者說明，需要 Cloudflare Workers Paid 方案，每月 US$5（稅另計，超過方案用量另外計費）。安裝和試用可以先用免費方案。AI 回覆是選用功能，另外付費給 Anthropic。
+> **軟體免費，但正式使用需要付費。** 需要 Cloudflare Workers Paid 方案，每月 US$5（稅另計，超過方案用量另外計費）。安裝和試用可以先用免費方案。AI 回覆是選用功能，另外付費給 Anthropic。
 
-## 繁中版多了什麼
+## 中文功能
 
 - **中文介面：** 後台和登入頁顯示繁體中文。少數沒翻到的字會顯示英文。目前沒有語言切換開關。
 - **中文關鍵字：** 中文關鍵字出現在句子任何位置都算，例如設定「申請」，留言「我要申請」會觸發。英文關鍵字要是完整單字，旁邊接中文也可以（「求APP」會觸發 `APP`）。
@@ -34,7 +32,7 @@ AutoReply 是 [FewChat](https://github.com/jasonc00person/fewchat) 的繁體中�
 | Cloudflare 帳號 | 程式和資料庫放在這裡（費用見上方） |
 | 電腦、[Node.js](https://nodejs.org) 22 以上、[git](https://git-scm.com) | Mac、Windows、Linux 都可以 |
 
-依原作者估計，安裝約需 45 分鐘，大部分時間在 Meta 開發者網站上點設定。
+安裝預估約需 45 分鐘，大部分時間在 Meta 開發者網站上點設定。
 
 **每個人都要安裝自己的一套**，用自己的 Cloudflare、Meta App 和 IG 帳號。一套對應一個 IG 帳號。
 
@@ -134,6 +132,6 @@ git 預設會忽略這些檔案。**但用 GitHub 網頁拖拉上傳不會套用
 
 ## 授權與聲明
 
-[MIT License](LICENSE)。原始專案 FewChat © 2026 Jason Cooperson。
+[MIT License](LICENSE)。本專案基於 [Jason Cooperson](https://www.instagram.com/jasoncooperson/) 的開源專案 [FewChat](https://github.com/jasonc00person/fewchat) 修改，加入繁體中文功能。原始專案 FewChat © 2026 Jason Cooperson。
 
 本專案是獨立專案，與 Manychat、Meta、Instagram、Cloudflare、Anthropic、Skool 沒有任何合作或背書關係。相關名稱為各公司的商標。
