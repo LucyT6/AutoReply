@@ -352,7 +352,7 @@ const insertStmts = (d: D1Database, id: number, g: Graph, orIgnore = false) => [
 // these words, and the word.
 const norm = (k: string) => k.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 export const dmWords = (triggers: TriggerCfg[]): string[] =>
-  triggers.filter((x) => x.source === "dm").flatMap((x) => x.keyword.split(",").map(norm)).filter((k) => k && k !== "*");
+  triggers.filter((x) => x.source === "dm").flatMap((x) => x.keyword.split(/[,，、]/).map(norm)).filter((k) => k && k !== "*");
 export async function dmKeywordOwner(d: D1Database, exceptId: number, words: string[]): Promise<{ t: Trigger; word: string } | null> {
   if (!words.length) return null;
   const { results } = await d.prepare(`SELECT * FROM triggers WHERE enabled = 1 AND deleted_at IS NULL AND id != ?1 ORDER BY id`).bind(exceptId).all<Trigger>();

@@ -555,7 +555,7 @@ async function liveStamp(env: Env, leadId: string | null, now: number): Promise<
 // the thread and details panes (history kept), like Instagram; anything odd falls back to a normal page load.
 const INBOX_JS = `<script>(function(){var last=null,busy=false,again=false,cache={},ws=null,polled=0,soon=0;
 function stampUrl(){var m=location.pathname.match(/\\/admin\\/inbox\\/((?:g:)?\\d+)/);return "/admin/live"+(m?"?lead="+m[1]:"")}
-function parse(h){return new DOMParser().parseFromString(h,"text/html")}
+function parse(h){var d=new DOMParser().parseFromString(h,"text/html");if(window.zhTree)zhTree(d.body);return d}
 function swap(sel,d,keep){var a=document.querySelector(sel),b=d.querySelector(sel);if(!a||!b||a.innerHTML===b.innerHTML||a.contains(document.activeElement))return false;
 var bottom=a.scrollHeight-a.scrollTop-a.clientHeight<80,top=a.scrollTop;a.innerHTML=b.innerHTML;a.scrollTop=keep&&bottom?a.scrollHeight:top;return true}
 function ready(box){if(!box)return;if(window.fmtTimes)fmtTimes(box);if(window.initMsgs)initMsgs(box)}
@@ -613,7 +613,7 @@ ${sec(
   "user",
   "Account",
   "Instagram and the link you send",
-  `<div class="opt"><div><div class="t">Instagram account</div><div class="d">The account FewChat sends from. Reconnect if the token ever expires.</div></div><a href="/auth/start">Reconnect</a></div>
+  `<div class="opt"><div><div class="t">Instagram account</div><div class="d">The account AutoReply sends from. Reconnect if the token ever expires.</div></div><a href="/auth/start">Reconnect</a></div>
   <label style="margin-top:14px">Your link ({{SKOOL_LINK}} in automations and AI replies)</label><input type="url" name="skool_link" value="${esc(c.skool_link)}" required>`,
 )}
 ${sec(
@@ -623,7 +623,7 @@ ${sec(
   opt(
     "track_links",
     "Track link clicks",
-    "Your link goes out as a short FewChat link, so you can see who opened it. Instagram's link preview is not counted. The message shows the FewChat address instead of the real one.",
+    "Your link goes out as a short AutoReply link, so you can see who opened it. Instagram's link preview is not counted. The message shows the AutoReply address instead of the real one.",
   ),
 )}
 </form>`,

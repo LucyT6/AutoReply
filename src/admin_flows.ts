@@ -124,14 +124,14 @@ const SOURCES: { value: Trigger["source"]; label: string }[] = [
 
 const chips = (kw: string) =>
   kw
-    .split(",")
+    .split(/[,，、]/)
     .map((k) => k.trim())
     .filter(Boolean)
     .map((k) => `<span class="chip">${esc(k === "*" ? "anything" : k)}</span>`)
     .join(" ");
 
 export function triggerLine(t: Pick<Trigger, "source" | "keyword" | "media_id">, label: Map<string, string>): string {
-  const anyText = t.keyword.split(",").some((k) => k.trim() === "*") || !t.keyword.trim();
+  const anyText = t.keyword.split(/[,，、]/).some((k) => k.trim() === "*") || !t.keyword.trim();
   switch (t.source) {
     case "comment": {
       const where =

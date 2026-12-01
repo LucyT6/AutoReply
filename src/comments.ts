@@ -60,12 +60,18 @@ export async function lockNextPost(db: D1Database, token: string | null, now: nu
 
 const words = (s: string) => ` ${s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
 
-// Comma-separated keywords: any one of them matching is enough.
+// Chinese has no spaces between words. A keyword with Chinese in it matches anywhere in the text ("我要申請" has 申請).
+// Any other keyword still matches whole words only, and Chinese next to it counts as a break ("求APP" has APP).
+const HAN = /\p{Script=Han}/u;
+const apart = (s: string) => s.replace(/\p{Script=Han}+/gu, " $& ");
+
+// Comma-separated keywords: any one of them matching is enough. The full-width "，" and "、" separate them too.
 export function matches(keyword: string, comment: string): boolean {
-  return keyword.split(",").some((k) => {
+  return keyword.split(/[,，、]/).some((k) => {
     if (k.trim() === "*") return true;
     const kw = words(k);
-    return kw.trim() !== "" && words(comment).includes(kw);
+    if (kw.trim() === "") return false;
+    return HAN.test(kw) ? words(comment).includes(kw.trim()) : words(apart(comment)).includes(kw);
   });
 }
 
@@ -217,7 +223,7 @@ async function sendCommentDm(db: D1Database, token: string | null, skoolLink: st
 // The keyword a refused commenter is told to DM: the automation's first real keyword (handleInboundFlow in flows.ts
 // runs that automation for them when they DM it). None on automations that don't reply publicly, or on "*".
 const offer = (t: { keyword: string; public_reply: string | null }) =>
-  t.public_reply?.trim() ? t.keyword.split(",").map((k) => k.trim()).find((k) => k && k !== "*") : undefined;
+  t.public_reply?.trim() ? t.keyword.split(/[,，、]/).map((k) => k.trim()).find((k) => k && k !== "*") : undefined;
 
 // A comment whose DM Instagram refused as too many new conversations gets a public reply saying to DM the keyword
 // instead: a conversation they open isn't capped, and handleInboundFlow answers it with the automation they commented
@@ -225,9 +231,10 @@ const offer = (t: { keyword: string; public_reply: string | null }) =>
 // may still be looking), 8 a minute. Their queued retry stays; if the DM automation got it to them first, the retry
 // finds the flow already ran and marks itself repeat.
 const FALLBACK_REPLIES = [
-  "insta's limiting my auto DMs since so many people commented 😅 DM me {kw} and i'll send it right over",
-  "this normally hits your DMs automatically but insta's capping me rn from all the comments. DM me {kw} and it's yours",
-  "insta only lets me start so many new chats at once. if you DM me {kw} first it goes straight through",
+  "剛剛私訊沒成功傳給你🥺 麻煩私訊我「{kw}」，我再傳給你～",
+  "抱歉～剛剛的訊息沒有送到你那邊，請私訊我「{kw}」，收到就傳給你！",
+  "剛剛的私訊卡住了😅 你直接私訊我「{kw}」，我再傳一次給你",
+  "不好意思讓你久等了🙏 麻煩私訊我「{kw}」，我補傳給你",
 ];
 export async function tellRefused(db: D1Database, token: string | null, now: number): Promise<number> {
   if (!token) return 0;
@@ -285,10 +292,10 @@ export async function addDmTrigger(db: D1Database, id: number, kw: string, now: 
 // an apology: one a minute at a random second, newest first, wordings rotated, since Meta's spam rules look at volume
 // and at repeated text. Any reply error other than a deleted comment stops the backlog for a day and alerts the phone.
 const BACKLOG_REPLIES = [
-  "sorry for the wait! so many people commented that insta stopped letting me DM everyone. DM me {kw} and i'll send it over",
-  "my bad this took a minute, insta capped my DMs from all the comments. just DM me {kw} and it's yours",
-  "insta wouldn't let me DM everyone at once 😅 DM me {kw} and i'll send it straight to you",
-  "didn't forget you! too many comments came in at once, DM me {kw} and i'll send it",
+  "剛剛私訊沒成功傳給你🥺 麻煩私訊我「{kw}」，我再傳給你～",
+  "抱歉～剛剛的訊息沒有送到你那邊，請私訊我「{kw}」，收到就傳給你！",
+  "剛剛的私訊卡住了😅 你直接私訊我「{kw}」，我再傳一次給你",
+  "不好意思讓你久等了🙏 麻煩私訊我「{kw}」，我補傳給你",
 ];
 const GONE = /does not exist|cannot be loaded|deleted/i;
 export async function tellBacklog(env: Env, token: string | null, now: number, rand = Math.random): Promise<boolean> {

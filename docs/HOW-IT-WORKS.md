@@ -20,7 +20,7 @@ Say your automation is "when someone comments `GUIDE` on this reel, DM them the 
 
 1. **They comment "guide".** Instagram notices your Meta app is listening and sends your FewChat a short notification within a second. (That notification is called a *webhook*.)
 2. **FewChat checks it's really Instagram.** Every notification is signed with your app's secret. Anything unsigned is thrown away.
-3. **FewChat looks for a matching automation.** The keyword has to appear as a whole word. Capital letters don't matter: `guide`, `Guide` and `GUIDE!!` all match; `guides` does not.
+3. **FewChat looks for a matching automation.** A keyword with Chinese in it can appear anywhere (`申請` matches `我要申請`). Other keywords have to appear as a whole word (Chinese next to one is fine: `求APP` matches `APP`). Capital letters don't matter: `guide`, `Guide` and `GUIDE!!` all match; `guides` does not.
 4. **It sends your DM** through Instagram's official API, and your public reply under the comment if you wrote one.
 5. **They tap your button.** Instagram tells FewChat, and the next message in your flow goes out.
 6. **Everything is saved.** The conversation shows up in your Inbox and the numbers on Home and on the automation go up.

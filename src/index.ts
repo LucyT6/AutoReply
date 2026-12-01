@@ -5,6 +5,7 @@ import { afterInbound } from "./fastpath";
 import { automationsPage, handleAdminPost, role } from "./admin";
 import { drainComments, handleComment, lockNextPost, tellBacklog } from "./comments";
 import { syncComments } from "./comment_sync";
+import { withZh, ZH_JS } from "./zh_ui";
 import { runBroadcasts } from "./broadcast";
 import { checkHealth, cronStep, logError, webhookSeen } from "./health";
 import { flowsAdminPost, flowsPage } from "./admin_flows";
@@ -147,10 +148,10 @@ const inUseSecret = (env: Env, token: string | null) => (unifiedToken(token) ? u
 async function pickUnified(env: Env, redirectUri: string, code: string): Promise<{ token: string; userId: string; me: { user_id: string; username?: string } } | string> {
   const app = unifiedApp(env);
   const { token, accounts } = await exchangeUnified(app.id, app.secret, redirectUri, code);
-  if (!accounts.length) return "Meta didn't share an Instagram account with FewChat. Log in again and tick your account when Meta asks. If it never asks, the login configuration is missing business_management (MY-SETUP.md).";
+  if (!accounts.length) return "Meta didn't share an Instagram account with AutoReply. Log in again and tick your account when Meta asks. If it never asks, the login configuration is missing business_management (MY-SETUP.md).";
   const owner = await getSetting(env.DB, "ig_account_id");
   const acct = accounts.find((a) => (owner ? a.id === owner : (a.username ?? "").toLowerCase() === IG_HANDLE.toLowerCase()));
-  if (!acct) return owner ? "That Instagram account isn't the one this setter runs." : `This FewChat is set up for @${IG_HANDLE}. Log in again and pick that account.`;
+  if (!acct) return owner ? "That Instagram account isn't the one this setter runs." : `This AutoReply is set up for @${IG_HANDLE}. Log in again and pick that account.`;
   useAccount(acct.id);
   return { token, userId: acct.id, me: { user_id: acct.id, username: acct.username } };
 }
@@ -210,7 +211,7 @@ async function handleAuth(req: Request, env: Env, pathname: string): Promise<Res
       if (owner && who !== owner) return withCleared(loginPage("That Instagram account isn't the one this setter runs.", req));
       // The very first sign-in on a fresh install claims it, so only the account it was set up for (brand.ts) may.
       if (!owner && (me.username ?? "").toLowerCase() !== IG_HANDLE.toLowerCase()) {
-        return withCleared(loginPage(`This FewChat is set up for @${IG_HANDLE}. Log in with that Instagram account.`, req));
+        return withCleared(loginPage(`This AutoReply is set up for @${IG_HANDLE}. Log in with that Instagram account.`, req));
       }
       await setSetting(env.DB, "ig_token", token); // a fresh 60-day token is a free bonus of logging in
       await setSetting(env.DB, "ig_token_at", String(Date.now()));
@@ -287,7 +288,7 @@ async function handleRevoke(req: Request, env: Env, pathname: string): Promise<R
 async function guarded(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   try {
     await login(env);
-    return await route(req, env, ctx);
+    return await withZh(req, await route(req, env, ctx));
   } catch (e) {
     const { pathname } = new URL(req.url);
     await logError(env.DB, "request", `${req.method} ${pathname}`, e);
@@ -306,6 +307,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
   {
     const { pathname } = new URL(req.url);
 
+    if (pathname === "/zh.js") return new Response(ZH_JS, { headers: { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-cache" } });
     if (pathname === "/meta") return handleMeta(req, await withSettings(env), ctx);
     const link = pathname.match(/^\/l\/([A-Za-z0-9]+)$/);
     if (link) return handleClick(req, env, link[1], Date.now());

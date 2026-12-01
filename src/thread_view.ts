@@ -338,7 +338,7 @@ function emo(b){var open=document.querySelector(".emo");if(open){open.remove();r
 x.onclick=function(){var t=document.querySelector(".cbox textarea"),s=t.selectionStart||t.value.length;t.value=t.value.slice(0,s)+e+t.value.slice(t.selectionEnd||s);t.focus();t.selectionStart=t.selectionEnd=s+e.length;cgrow(t)};p.appendChild(x)});
 b.closest(".compose").appendChild(p)}
 document.addEventListener("click",function(e){if(!e.target.closest(".emo,.c-emo")){var o=document.querySelector(".emo");if(o)o.remove()}});
-function more(b){var d=new Date(+b.parentNode.dataset.t);var p=pop(b,"menu",'<div class="tm">'+d.toLocaleString([],{weekday:"short",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"})+'</div><button type="button">Copy</button>');
+function more(b){var d=new Date(+b.parentNode.dataset.t);var p=pop(b,"menu",'<div class="tm">'+d.toLocaleString("zh-TW",{weekday:"short",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"})+'</div><button type="button">Copy</button>');
 if(!p)return;var t=txt(b);p.querySelector("button").onclick=function(){navigator.clipboard.writeText(t);shut()}}
 document.addEventListener("click",function(e){if(!e.target.closest(".acts,.pop"))shut()});
 document.addEventListener("keydown",function(e){if(e.key==="Escape")shut()});

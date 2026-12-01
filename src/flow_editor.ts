@@ -531,10 +531,10 @@ function richText(t) {
   return out;
 }
 function chips(kw) {
-  return kw.split(",").map(function (k) { return k.trim(); }).filter(Boolean).map(function (k) { return h("span", { class: "chip", text: k === "*" ? "anything" : k }); });
+  return kw.split(/[,，、]/).map(function (k) { return k.trim(); }).filter(Boolean).map(function (k) { return h("span", { class: "chip", text: k === "*" ? "anything" : k }); });
 }
 function trigText(t) {
-  var any = t.keyword.split(",").some(function (k) { return k.trim() === "*"; }) || !t.keyword.trim();
+  var any = t.keyword.split(/[,，、]/).some(function (k) { return k.trim() === "*"; }) || !t.keyword.trim();
   switch (t.source) {
     case "comment": return [(t.media_id === "next" ? "User comments on next Post or Reel" : t.media_id ? "User comments on a specific Post or Reel" : "User comments on any Post or Reel") + (any ? "" : " and comment contains "), any ? null : chips(t.keyword)];
     case "dm": return ["User sends a message" + (any ? "" : " that contains "), any ? null : chips(t.keyword)];
@@ -613,6 +613,7 @@ function actText(a) {
 function renderNodes() {
   nodesEl.innerHTML = "";
   G.nodes.forEach(function (n) { nodesEl.appendChild(card(n)); });
+  if (window.zhTree) zhTree(nodesEl); // translate before measuring, so the connections line up
   draw();
 }
 
@@ -1000,11 +1001,11 @@ function triggerForm() {
     });
   }
   out.push(lbl(list.length > 1 ? "Trigger " + (list.map(function (x) { return x.id; }).indexOf(curTrig) + 1) + " of " + list.length : "When…"), pick(t.source, opts, function (v) { setSource(t, v); }));
-  if (t.auto) out.push(h("p", { class: "hint", text: "FewChat added this when Instagram started refusing this post's comment DMs, because the public reply tells people to DM the keyword. Remove it if you don't want it." }));
+  if (t.auto) out.push(h("p", { class: "hint", text: "AutoReply added this when Instagram started refusing this post's comment DMs, because the public reply tells people to DM the keyword. Remove it if you don't want it." }));
   if (t.source === "dm") out.push(h("p", { class: "hint", text: "A DM keyword can start only one live automation, so the same word can't be on two." }));
   if (t.source === "comment" || t.source === "dm" || t.source === "story") {
     out.push(lbl("Keywords"), inp(t.keyword === "*" && t.source !== "story" ? "*" : t.keyword, function (v) { t.keyword = v; }, { placeholder: "guide, ai   (* = anything)" }));
-    out.push(h("p", { class: "hint", text: "Comma separated. Whole words, any case. * matches anything." }));
+    out.push(h("p", { class: "hint", text: "Comma separated. Chinese matches anywhere in the text; other words match whole words, any case. * matches anything." }));
   }
   if (t.source === "comment") {
     var media = { "": "Any Post or Reel", next: "Next Post or Reel" };
@@ -1018,7 +1019,7 @@ function triggerForm() {
   if (t.source === "story") {
     var up = B.stories.slice().reverse(), stories = { "": "Any Story" }; // oldest first, numbered in the order they were posted
     up.forEach(function (s, i) {
-      stories[s.id] = "Story " + (i + 1) + " of " + up.length + (s.at ? " · " + new Date(s.at).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }) : "") + (s.video ? " · video" : "");
+      stories[s.id] = "Story " + (i + 1) + " of " + up.length + (s.at ? " · " + new Date(s.at).toLocaleString("zh-TW", { weekday: "short", hour: "numeric", minute: "2-digit" }) : "") + (s.video ? " · video" : "");
     });
     if (t.media_id && !stories[t.media_id]) stories[t.media_id] = "Story " + t.media_id + " (no longer up)";
     out.push(lbl("Which story"), pick(t.media_id || "", stories, function (v) { t.media_id = v || null; }));

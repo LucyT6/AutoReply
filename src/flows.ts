@@ -585,7 +585,7 @@ export async function handleInboundFlow(env: Env, token: string, ev: MetaEvent, 
   )
     .bind(ev.lead_id)
     .all<Trigger>();
-  const due = owed.results.find((t) => t.keyword.split(",").some((k) => k.trim() !== "*" && matches(k, text)));
+  const due = owed.results.find((t) => t.keyword.split(/[,，、]/).some((k) => k.trim() !== "*" && matches(k, text)));
   // Counted on the automation's own DM keyword trigger when it has one for this word, else on the comment trigger.
   const dueVia = due && (moreOf(due).find((x) => x.source === "dm" && matches(x.keyword, text) && x.keyword.trim() !== "*")?.id ?? "main");
   if (due && (await startFlow(env, token, due.id, ev.lead_id, now, text, dueVia))) return true;
